@@ -9,6 +9,13 @@ import { Hint, Pick, mint, purple, useSize } from './plots'
 import { type Run } from './run'
 import { Details, shape } from './tensor'
 
+const both = 'Value & gradient RMS'
+
+function shade(color: string, rms: number | undefined, max: number) {
+  const strength = Math.sqrt((rms || 0) / max) * 24
+  return `color-mix(in srgb, ${color} ${strength}%, #202129)`
+}
+
 function positions(g: Graph, summary: boolean) {
   const graph = new Layout()
     .setGraph({
@@ -26,7 +33,7 @@ function positions(g: Graph, summary: boolean) {
     const k = id(t)
     if (!contents.has(k)) {
       contents.set(k, [])
-      graph.setNode(k, { width: 183, height: 58 })
+      graph.setNode(k, { width: 196, height: 58 })
     }
     contents.get(k)!.push(t)
     for (const src of t.from) {
@@ -62,26 +69,31 @@ export function Inspector({
   open: () => void
 }) {
   const [group, set] = useState('Tensors'),
-    [mode, color] = useState('Value RMS'),
+    [mode, color] = useState(both),
     [zoom, scale] = useState(0.9)
   const { ref, w, h } = useSize()
   const map = useMemo(() => positions(graph, group === 'Layers'), [graph, group])
   const focus = graph.nodes[node] ?? graph.nodes[0]
   const selected = map.nodes.find((n) => n.values.includes(focus))
   const drag = useRef<number[]>([])
-  const max = Math.max(1e-12, ...(view?.stats ?? []).map((v) => (mode === 'Value RMS' ? v.v : v.g)))
+  let maxValue = 1e-12,
+    maxGradient = 1e-12
+  for (const s of view?.stats ?? []) {
+    maxValue = Math.max(maxValue, s.v)
+    maxGradient = Math.max(maxGradient, s.g)
+  }
   return (
     <div className="inspector">
       <div className="pane graph">
         <div className="graph-head">
           <h3>Network graph</h3>
-          <Hint text="Drag to pan. Select a tensor to inspect its current signal and adjoint. The color scale follows RMS across nodes." />
+          <Hint text="Drag to pan. Each node shows the root mean square of its values (v) and loss gradients (∇), shaded independently. Layers show the last tensor in each group. Select a node to inspect individual entries." />
           <span className="spacer" />
           <Pick value={group} set={set} options={['Tensors', 'Layers']} label="Graph detail" />
           <Pick
             value={mode}
             set={color}
-            options={['Value RMS', 'Gradient RMS']}
+            options={[both, 'Value RMS', 'Gradient RMS']}
             label="Graph coloring"
           />
           <button className="icon" title="Edit graph" onClick={open}>
@@ -144,9 +156,10 @@ export function Inspector({
               </svg>
               {map.nodes.map((p) => {
                 const v = p.values.at(-1)!,
-                  s = view?.stats[v.id],
-                  value = mode === 'Value RMS' ? s?.v : s?.g
+                  s = view?.stats[v.id]
                 const title = p.values.length > 1 ? 'Layer ' + v.layer : v.name
+                const valueColor = shade(purple, s?.v, maxValue)
+                const gradientColor = shade(mint, s?.g, maxGradient)
                 return (
                   <button
                     key={p.key}
@@ -156,19 +169,31 @@ export function Inspector({
                       height: p.height,
                       left: p.x - p.width / 2,
                       top: p.y - p.height / 2,
-                      background: `color-mix(in srgb,${mode === 'Value RMS' ? purple : mint} ${Math.sqrt((value || 0) / max) * 28}%,#202129)`,
+                      background:
+                        mode === both
+                          ? `linear-gradient(100deg, ${valueColor} 20%, ${gradientColor} 80%)`
+                          : mode === 'Value RMS'
+                            ? valueColor
+                            : gradientColor,
                     }}
                     onClick={() => select(v.id)}
                   >
                     <span>
-                      <b>{title}</b>
+                      <b title={title}>{title}</b>
                       <small>#{v.id}</small>
+                      <small className="node-shape">{shape(v, run.c.batch)}</small>
                     </span>
-                    <span>
-                      <small>{shape(v, run.c.batch)}</small>
-                      <span className="mono" style={{ color: mode === 'Value RMS' ? purple : mint }}>
-                        {fmt(value, 3)}
-                      </span>
+                    <span className="mono">
+                      {mode !== 'Gradient RMS' && (
+                        <span className="node-value" title="Value RMS">
+                          {mode === both ? 'v' : 'Value'} {fmt(s?.v, 3)}
+                        </span>
+                      )}
+                      {mode !== 'Value RMS' && (
+                        <span className="node-gradient" title="Gradient RMS">
+                          {mode === both ? '∇' : 'Gradient'} {fmt(s?.g, 3)}
+                        </span>
+                      )}
                     </span>
                   </button>
                 )

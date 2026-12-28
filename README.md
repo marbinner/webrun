@@ -18,10 +18,13 @@ files, including the fonts, worker and WebAssembly module.
 2. **Sweeps** opens with a 24-run comparison of learning rates, widths and
    seeds. Start **Quick**, click a heatmap cell and compare the trajectories.
    Choose **Open** on a saved trial or **Replay** on a metrics-only trial.
-3. In **Graph**, select a weight or intermediate tensor. Switch from
-   **Value** to **Gradient**, inspect an individual entry or pin it and scrub
-   forward. A shared tensor also offers the gradient contribution from each
-   consuming operation.
+3. In [Graph](docs/graph.png), each node shows the RMS of its values (v) and
+   loss gradients (∇). Select a tensor and click either heatmap to see the
+   same entry in both. The maps scale independently. Green is positive and
+   purple is negative. Hover over either reading for full precision or choose
+   **Raw values** for a table. The underlined signal controls tracking,
+   pinning and statistics. Shared tensors also list each incoming gradient
+   contribution in the signal menu.
 4. To compare storage precision, choose **Pilot** in Sweeps. Select **Paired
    Δ loss** for the difference in validation loss between simulated BF16 and
    FP32 with every other setting held fixed. Positive values favor FP32.

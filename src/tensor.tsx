@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChartNoAxesCombined, ChevronLeft, ChevronRight, Download, Pin, PinOff } from 'lucide-react'
+import {
+  ChartNoAxesCombined,
+  ChevronLeft,
+  ChevronRight,
+  Columns2,
+  Download,
+  Pin,
+  PinOff,
+} from 'lucide-react'
 import { Op, ops, isBatched } from './abi'
 import { type Metric } from './app/useTrace'
 import { type View, type Floats } from './engine'
@@ -15,13 +23,24 @@ export function shape(p: Tensor, b: number) {
     .filter((x) => x > 0)
     .join(' × ')
 }
+// Preserve the significant digits of small gradients in the narrow readout.
+function entry(x: number) {
+  if (!Number.isFinite(x)) return String(x)
+  return x !== 0 && (Math.abs(x) < 1e-4 || Math.abs(x) >= 1e5)
+    ? x.toExponential(5)
+    : String(+x.toPrecision(8))
+}
 function Heat({
+  signal,
   values,
+  max,
   cols,
   pick,
   idx,
 }: {
+  signal: string
   values: Floats
+  max: number
   cols: number
   pick: (i: number) => void
   idx: number
@@ -35,23 +54,28 @@ function Heat({
       h = Math.min(rows, 600)
     c.width = w
     c.height = h
-    let max = 1e-12
-    for (let j = 0; j < values.length; j++) max = Math.max(max, Math.abs(values[j]))
     const img = ctx.createImageData(w, h)
-    for (let i = 0; i < w * h; i++) {
-      const v =
-          values[Math.floor((Math.floor(i / w) * rows) / h) * cols + Math.floor(((i % w) * cols) / w)],
-        a = Math.sqrt(Math.abs(v) / max)
-      const rgb = v > 0 ? [81, 227, 194] : [185, 145, 255]
-      for (let j = 0; j < 3; j++) img.data[4 * i + j] = 28 + (rgb[j] - 28) * a
-      img.data[4 * i + 3] = 255
+    const positive = [81, 227, 194],
+      negative = [185, 145, 255]
+    const scale = max || 1
+    let i = 0
+    for (let y = 0; y < h; y++) {
+      const offset = Math.floor((y * rows) / h) * cols
+      for (let x = 0; x < w; x++) {
+        const v = values[offset + Math.floor((x * cols) / w)]
+        const a = Math.sqrt(Math.abs(v) / scale)
+        const rgb = v > 0 ? positive : negative
+        for (let j = 0; j < 3; j++) img.data[i++] = 28 + (rgb[j] - 28) * a
+        img.data[i++] = 255
+      }
     }
     ctx.putImageData(img, 0, 0)
-  }, [values, cols, rows])
+  }, [values, cols, rows, max])
   return (
     <div className="tensorfield">
       <canvas
-        aria-label="Tensor heatmap"
+        aria-label={signal + ' heatmap'}
+        title={signal + ' · purple is negative, green is positive · scale ±' + entry(max)}
         ref={ref}
         onPointerDown={(e) => {
           const b = e.currentTarget.getBoundingClientRect()
@@ -85,15 +109,43 @@ function stats(a: Floats) {
     if (!v) zeros++
   }
   const mean = sum / a.length
-  return [
-    mean,
-    Math.sqrt(Math.max(0, squares / a.length - mean * mean)),
-    Math.sqrt(squares / a.length),
-    Math.sqrt(squares),
-    min,
-    max,
-    (100 * zeros) / a.length,
-  ]
+  return {
+    Mean: mean,
+    'Std dev': Math.sqrt(Math.max(0, squares / a.length - mean * mean)),
+    RMS: Math.sqrt(squares / a.length),
+    'L2 norm': Math.sqrt(squares),
+    Min: min,
+    Max: max,
+    Zeros: (100 * zeros) / a.length,
+  }
+}
+function Histogram({ arr, min, max }: { arr: Floats; min: number; max: number }) {
+  const [open, toggle] = useState(false)
+  const hist = useMemo(() => {
+    if (!open) return
+    const buckets = Array<number>(32).fill(0)
+    const span = max - min
+    for (const v of arr) {
+      if (Number.isFinite(v))
+        buckets[span === 0 ? 16 : Math.min(31, Math.floor((32 * (v - min)) / span))]++
+    }
+    return buckets
+  }, [arr, min, max, open])
+  const peak = hist ? Math.max(1, ...hist) : 1
+  return (
+    <details className="hist" onToggle={(e) => toggle(e.currentTarget.open)}>
+      <summary>Distribution · {arr.length.toLocaleString()} entries</summary>
+      <div>
+        {hist?.map((n, i) => (
+          <i key={i} style={{ height: (100 * n) / peak + '%' }} title={n + ' entries'} />
+        ))}
+      </div>
+      <span>
+        <small>{fmt(min)}</small>
+        <small>{fmt(max)}</small>
+      </span>
+    </details>
+  )
 }
 // Bound temporary strings and give the UI a chance to paint during large exports.
 async function exportTensor(name: string, data: Record<string, Floats>) {
@@ -126,16 +178,40 @@ export function Details({
   track: (m: Metric) => void
 }) {
   const [mode, set] = useState('Value'),
+    [paired, setPaired] = useState(true),
     [index, pick] = useState(0),
     [pinned, pin] = useState<{ t: number; data: Floats }>(),
     [table, setTable] = useState(false)
-  const data: Record<string, Floats> = { Value: view.v, Gradient: view.g }
   const [exporting, setExporting] = useState(false)
-  if (view.master) data['Master weight'] = view.master
-  if (view.m && ['SGD', 'AdamW', 'Custom'].includes(run.c.optimizer)) data['Momentum'] = view.m
-  if (view.s && ['AdamW', 'RMSProp', 'AdaGrad'].includes(run.c.optimizer)) data['Second moment'] = view.s
-  for (const edge of view.edges) data['Via #' + edge.id + ' · ' + (edge.side + 1)] = edge.value
-  const arr = data[mode] ?? view.v
+  const data = useMemo(() => {
+    const signals: Record<string, Floats> = { Value: view.v, Gradient: view.g }
+    if (view.master) signals['Master weight'] = view.master
+    if (view.m && ['SGD', 'AdamW', 'Custom'].includes(run.c.optimizer)) signals['Momentum'] = view.m
+    if (view.s && ['AdamW', 'RMSProp', 'AdaGrad'].includes(run.c.optimizer))
+      signals['Second moment'] = view.s
+    for (const edge of view.edges) signals['Via #' + edge.id + ' · ' + (edge.side + 1)] = edge.value
+    return signals
+  }, [view, run.c.optimizer])
+  const canPair = mode === 'Value' || mode === 'Gradient'
+  const pair = canPair && paired && !table
+  // Switching the active signal in a pair only changes which summary is shown.
+  const single = pair ? undefined : mode
+  const readings = useMemo(
+    () =>
+      (single ? [single] : ['Value', 'Gradient']).map((signal) => {
+        const values = data[signal] ?? data.Value
+        return { signal, values, summary: stats(values) }
+      }),
+    [data, single],
+  )
+  const { values: arr, summary: desc } = readings.find((r) => r.signal === mode)!
+  const rawSeries = mode === 'Value' ? view.g : arr
+  function choose(signal: string) {
+    if (signal !== mode) {
+      set(signal)
+      pin(undefined)
+    }
+  }
   const symbol = symbolFor(node)
   const edge = mode.match(/Via #(\d+) · (\d+)/)
   const expr = edge
@@ -152,22 +228,15 @@ export function Details({
         '(' +
         symbol +
         ')'
-  const desc = useMemo(() => stats(arr), [arr])
-  const hist = useMemo(() => {
-    const buckets = Array<number>(32).fill(0),
-      span = desc[5] - desc[4]
-    for (const v of arr) {
-      if (Number.isFinite(v))
-        buckets[span === 0 ? 16 : Math.min(31, Math.floor((32 * (v - desc[4])) / span))]++
-    }
-    return buckets
-  }, [arr, desc])
   const cols = node.cols,
     idx = Math.max(0, Math.min(arr.length - 1, index)),
     example = Math.floor(idx / (cols * node.rows))
   const row = Math.floor(idx / cols),
     col = idx % cols
-  const saved = run.rows.find((r) => r.t === view.t)?.loss
+  const saved = useMemo(() => {
+    const row = run.rows[view.t]
+    return row?.t === view.t ? row.loss : run.rows.findLast((r) => r.t === view.t)?.loss
+  }, [run.rows, view.t])
   const isGPU = view.source === 'WebGPU'
   const drift = Math.abs((saved ?? view.loss) - view.loss)
   const source = isGPU
@@ -204,24 +273,27 @@ export function Details({
         [{shape(node, run.c.batch)}] · {arr instanceof Float64Array ? 'FP64' : 'FP32'} · step {view.t}
       </p>
       <div className="tensor-toolbar">
-        <Pick
-          label="Tensor signal"
-          options={Object.keys(data)}
-          value={mode}
-          set={(x) => {
-            set(x)
-            pin(undefined)
-          }}
-        />
-        <button className="link" onClick={() => setTable(!table)}>
-          {table ? 'Heatmap' : 'Raw values'}
-        </button>
+        <Pick label="Tensor signal" options={Object.keys(data)} value={mode} set={choose} />
         <button
           className="icon"
           title={pinned ? 'Unpin reference' : 'Pin tensor at this step'}
           onClick={() => pin(pinned ? undefined : { t: view.t, data: arr.slice() })}
         >
           {pinned ? <PinOff /> : <Pin />}
+        </button>
+        <span className="spacer" />
+        {canPair && !table && (
+          <button
+            className="icon"
+            title={paired ? 'Show only ' + mode.toLowerCase() : 'Show value and gradient'}
+            aria-pressed={paired}
+            onClick={() => setPaired(!paired)}
+          >
+            <Columns2 />
+          </button>
+        )}
+        <button className="link" onClick={() => setTable(!table)}>
+          {table ? 'Heatmap' : 'Raw values'}
         </button>
       </div>
       {table ? (
@@ -237,14 +309,41 @@ export function Details({
             {Array.from({ length: Math.min(8, arr.length - idx) }, (_, i) => (
               <tr key={i}>
                 <td>{idx + i}</td>
-                <td>{fmt(view.v[idx + i], 7)}</td>
-                <td>{fmt((mode === 'Value' ? view.g : arr)[idx + i], 7)}</td>
+                <td title={String(view.v[idx + i])}>{entry(view.v[idx + i])}</td>
+                <td title={String(rawSeries[idx + i])}>{entry(rawSeries[idx + i])}</td>
               </tr>
             ))}
           </tbody>
         </table>
       ) : (
-        <Heat values={arr} cols={cols} idx={idx} pick={pick} />
+        <div className={pair ? 'signal-pair' : undefined}>
+          {readings.map(({ signal, values, summary }) => (
+            <div key={signal}>
+              <Heat
+                signal={signal}
+                values={values}
+                max={Math.max(-summary.Min, summary.Max)}
+                cols={cols}
+                idx={idx}
+                pick={(i) => {
+                  choose(signal)
+                  pick(i)
+                }}
+              />
+              {pair && (
+                <button
+                  className="signal-reading"
+                  aria-pressed={mode === signal}
+                  title={signal + ' [' + idx + '] = ' + values[idx]}
+                  onClick={() => choose(signal)}
+                >
+                  {signal}
+                  <b className="mono">{entry(values[idx])}</b>
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
       )}
       <div className="element">
         <button
@@ -270,12 +369,26 @@ export function Details({
           <ChevronRight />
         </button>
         <span className="spacer" />
-        <b className="mono">{fmt(arr[idx], 8)}</b>
+        {pair ? (
+          <small>
+            Row {row} · column {col}
+          </small>
+        ) : (
+          <b className="mono" title={String(arr[idx])}>
+            {entry(arr[idx])}
+          </b>
+        )}
       </div>
-      <p className="dim">
-        Row {row} · column {col}
-        {isBatched(node.op) ? ' · ' + line + ' example #' + view.ids[example] : ''}
-      </p>
+      {(!pair || isBatched(node.op)) && (
+        <p className="dim">
+          {!pair && (
+            <>
+              Row {row} · column {col}
+            </>
+          )}
+          {isBatched(node.op) && (pair ? '' : ' · ') + line + ' example #' + view.ids[example]}
+        </p>
+      )}
       <div className="track-tools">
         <button
           className="link"
@@ -312,30 +425,15 @@ export function Details({
           Δ vs step {pinned.t} <b>{fmt(arr[idx] - pinned.data[idx], 7)}</b>
         </p>
       )}
-      <details className="hist">
-        <summary>Distribution · {arr.length.toLocaleString()} entries</summary>
-        <div>
-          {hist.map((n, i) => (
-            <i
-              key={i}
-              style={{ height: (100 * n) / Math.max(1, ...hist) + '%' }}
-              title={n + ' entries'}
-            />
-          ))}
-        </div>
-        <span>
-          <small>{fmt(desc[4])}</small>
-          <small>{fmt(desc[5])}</small>
-        </span>
-      </details>
+      <Histogram arr={arr} min={desc.Min} max={desc.Max} />
       {node.cols > 1 && arr.length / node.cols > 1 && <Spectrum a={arr} cols={node.cols} />}
       <div className="stats">
-        {['Mean', 'Std dev', 'RMS', 'L2 norm', 'Min', 'Max', 'Zeros'].map((label, i) => (
-          <div key={i}>
+        {Object.entries(desc).map(([label, value]) => (
+          <div key={label}>
             <small>{label}</small>
             <b>
-              {fmt(desc[i], 5)}
-              {i === 6 ? '%' : ''}
+              {fmt(value, 5)}
+              {label === 'Zeros' ? '%' : ''}
             </b>
           </div>
         ))}
