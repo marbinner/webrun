@@ -70,7 +70,7 @@ export class GpuBatch {
       lanes = configs.length
     const { layers: depth, count } = graph
     const b = c.batch
-    const { features, blocks, storage, command } = denseLayout(c, graph, lanes, b)
+    const { features, blocks, storage, command, dipWords } = denseLayout(c, graph, lanes, b)
     this.blocks = blocks
     this.stateSize = count * lanes * this.blocks
     this.metricSize = lanes * (depth + 1) * 4
@@ -88,16 +88,15 @@ export class GpuBatch {
       return buf
     }
     // A final command reduces every layer in one dispatch. The uniforms
-    // already have 256-byte alignment, leaving room for 20 parameter offsets.
+    // already have 256-byte alignment, leaving room for 36 parameter offsets.
     const boundaries = graph.params.filter((_, i) => i % 2 === 0).map((p) => p.offset)
     boundaries.push(count)
-    if (boundaries.length > 20) throw Error('Too many layers for the GPU reduction layout')
+    if (boundaries.length > 36) throw Error('Too many layers for the GPU reduction layout')
     const commands = new Uint32Array((chunk * this.stepStride) / 4)
     for (let slot = 0; slot < chunk; slot++) {
       for (let i = 0; i <= depth; i++) {
         const offset = slot * this.stepStride + i * stride
-        commands[offset / 4 + 36] = this.sampleWidth
-        if (i === depth) commands.set(boundaries, offset / 4 + 16)
+        if (i === depth) commands.set(boundaries, offset / 4 + 20)
         commands.set(
           [
             ...command(i),
@@ -105,6 +104,8 @@ export class GpuBatch {
             storage,
             +(c.optimizer === 'AdamW'),
             c.loss === 'Half-squared' ? 2 : +(c.loss === 'MSE'),
+            ...dipWords,
+            this.sampleWidth,
           ],
           offset / 4,
         )
@@ -152,7 +153,7 @@ export class GpuBatch {
       layout: group,
       entries: this.buffers.map((buffer, binding) => ({
         binding,
-        resource: { buffer, size: binding === 0 ? 160 : undefined },
+        resource: { buffer, size: binding === 0 ? 224 : undefined },
       })),
     })
     dev.queue.writeBuffer(this.buffers[0], 0, commands)

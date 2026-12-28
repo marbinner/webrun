@@ -51,6 +51,8 @@ function expression(g: Graph, p: Tensor) {
     [Op.PATCH]: tex`\operatorname{patch}_{3,\,\text{zero}}(${a})`,
     [Op.BCE]: tex`\log(1+e^{${a}})-${b}${a}`,
     [Op.SQUARE]: tex`(${a})^2`,
+    [Op.GAUSSIAN_DIP]: tex`\phi_L(${a})`,
+    [Op.FIXED_DIP]: tex`\phi_{\mathrm{fixed}}(${a})`,
     [Op.GELU]: tex`\operatorname{GELU}_{\tanh}(${a})`,
     [Op.CE]: tex`-${b}^{\top}\log\operatorname{softmax}(${a})`,
     [Op.HALF_SQUARED]: tex`\tfrac12\|${a}-(${b}-0.1\mathbf1)\|^2`,
@@ -103,11 +105,15 @@ function Model({ c, g }: { c: Config; g: Graph }) {
   const residual = c.model === 'Residual' && depth > 1
   const activation = c.model === 'Deep linear' ? 'Identity' : c.activation
   const op =
-    activation === 'Identity'
-      ? ''
-      : activation === 'Tanh'
-        ? tex`\tanh`
-        : tex`\operatorname{${activation}}`
+    activation === 'Gaussian Dip'
+      ? tex`\phi_L`
+      : activation === 'Fixed Dip'
+        ? tex`\phi_{\mathrm{fixed}}`
+        : activation === 'Identity'
+          ? ''
+          : activation === 'Tanh'
+            ? tex`\tanh`
+            : tex`\operatorname{${activation}}`
   return (
     <section>
       <h3>
@@ -142,6 +148,21 @@ function Model({ c, g }: { c: Config; g: Graph }) {
           <Eq>{tex`z=f_\theta(x)=T_{${g.output}}`}</Eq>
         </>
       )}
+      {[Op.GAUSSIAN_DIP, Op.FIXED_DIP].map((op) => {
+        const dip = g.nodes.find((p) => p.op === op)?.dip
+        if (!dip) return null
+        const sub = op === Op.GAUSSIAN_DIP ? 'L' : tex`\mathrm{fixed}`
+        return (
+          <div key={op}>
+            <p>
+              {ops[op]} · α = {dip.alpha.toFixed(6)} · shared across layers, held constant during
+              training
+            </p>
+            <Eq>{tex`\phi_{${sub}}(x)=${dip.a.toFixed(7)}x+${dip.c.toFixed(7)}-${dip.b.toFixed(7)}e^{-x^2/2}`}</Eq>
+            <Eq>{tex`\phi'_{${sub}}(x)=${dip.a.toFixed(7)}+${dip.b.toFixed(7)}x\,e^{-x^2/2}`}</Eq>
+          </div>
+        )
+      })}
       <details onToggle={(e) => expand(e.currentTarget.open)}>
         <summary>All {g.nodes.length} tensor equations and shapes</summary>
         <p>

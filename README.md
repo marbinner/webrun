@@ -13,7 +13,7 @@ files, including the fonts, worker and WebAssembly module.
 
 Choose a **Preset** in the Experiment pane or click its name in the
 [preset library](docs/presets.png) to **start training immediately**.
-The library includes 12 standard setups and 45 guided experiments. Each selection
+The library includes 12 standard setups and 46 guided experiments. Each selection
 starts one run. You can reopen earlier runs in History.
 
 - Open the book beside the picker or **Presets** in the top bar to search
@@ -42,6 +42,41 @@ beside each section open its detailed settings.
 | Architectures | Attention in two dimensions | Inspect the two rows of attention probabilities for one example. |
 | Generalization | Memorizing noisy moons | Find the lowest validation loss, then compare the decision boundary with the final step. |
 | Precision | Lost updates in BF16 | Compare the fraction of unchanged weights across rounding policies and learning rates. |
+
+### Explore Gaussian Dip
+
+[Open the Gaussian Dip showcase](https://marbinner.github.io/webrun/#gaussian-dip)
+or select **Gaussian Dip · Spirals** under **Signal flow**. The preset trains
+a 12-layer MLP on two noisy spirals. Drag **Preview depth** to compare the
+scaled and fixed curves without retraining. Point at either plot to read
+the output and slope at the same input. To train at another depth, edit
+**Hidden layers** and choose **Run training**.
+
+![Gaussian Dip on Spirals with linked activation plots, decision boundary and training metrics](docs/gaussian-dip.png)
+
+**Gaussian Dip** uses the numerical depth rule from *A depth-scaled Gaussian
+Dip* (pp. 1 and 3). For `L` hidden activations, all layers share one set of
+[coefficients](src/gaussianDip.ts). The output layer stays linear.
+
+$$
+\phi_L(x) = a x + c - b e^{-x^2/2}, \qquad
+\phi_L'(x) = a + b x e^{-x^2/2}
+$$
+
+Here $a=\sqrt{1-\alpha}$, $b=3^{3/4}\sqrt{\alpha}$ and
+$c=(3^{3/4}/\sqrt{2}-\sqrt{3\sqrt{3}/2-2})\sqrt{\alpha}$.
+**Fixed Dip** keeps $\alpha=1/4$. The curves coincide through six hidden
+layers. At 32 layers the scaled slope ranges from 0.646 to 1.297, compared
+with 0.175 to 1.557 for the fixed curve. In a custom graph use
+`gaussian_dip(h)` or `fixed_dip(h)`. Depth follows the longest path of
+hidden activations to the logits.
+
+**Preview sweep** compares both variants at 4, 12 and 32 layers with seeds
+7 and 11. Each pair starts from identical weights and batches. The preset
+uses width 48, fan-in normal weights, zero biases, AdamW with zero decay,
+learning rate 0.001 and 200 batches of 64 (25 epochs). This is a Webrun
+experiment using its own Spirals split. All 12 trials use WASM to keep
+arithmetic consistent across depths. Both variants also support WebGPU.
 
 ### Explore the edge and predict a spike
 
@@ -286,7 +321,7 @@ estimates memory before dispatch.
   warm steps for eligible batches and models within a calibration budget.
   CPU sweeps use up to four workers. GPU sweeps batch up to 32 compatible
   dense models with FP32 or any BF16 weight profile, standard losses, SGD
-  or AdamW and tanh, ReLU, sigmoid or identity activations. Eligible probes
+  or AdamW and tanh, ReLU, sigmoid, Gaussian Dip, Fixed Dip or identity activations. Eligible probes
   use the GPU. Timing monitors, GELU, validation, image and FP64 probes
   and probes exceeding the GPU workspace budget use WASM. Select a device in Advanced settings
   to test a backend explicitly.

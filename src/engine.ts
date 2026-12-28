@@ -9,6 +9,7 @@ interface Wasm {
   memory: WebAssembly.Memory
   reset(wide: number, act: number, grad: number): void
   node(op: Op, a: number, b: number, rows: number, cols: number, n: number): void
+  dip(a: number, b: number, c: number): void
   ptr(i: number, kind: BufferKind): number
   run(n: number, end: number, back: number): number
   precision(mode: number, seed: number): void
@@ -97,8 +98,10 @@ export class Machine {
     if (c.optimizer === 'Custom') this.custom = customUpdate(c.update)
     w.reset(+(this.Array === Float64Array), storageFormat(c.actFormat), storageFormat(c.gradFormat))
     w.precision(master(c.precision) ? 1 : c.precision === 'BF16 stochastic' ? 2 : 0, c.seed)
-    for (const p of this.graph.nodes)
+    for (const p of this.graph.nodes) {
       w.node(p.op, p.from[0] ?? 0, p.from[1] ?? 0, p.rows, p.cols, batchCapacity(c))
+      if (p.dip) w.dip(p.dip.a, p.dip.b, p.dip.c)
+    }
     if (start) this.load(start)
     else this.initializeWeights()
   }

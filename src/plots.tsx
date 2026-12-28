@@ -427,6 +427,7 @@ export function Plot({
   onHover,
   action,
   annotation,
+  xAxis,
   initialLog = false,
   fitY = false,
 }: {
@@ -440,6 +441,7 @@ export function Plot({
   onHover: (x?: number) => void
   action?: ReactNode
   annotation?: ReactNode
+  xAxis?: { label: string; value: (i: number) => number; ticks: number[] }
   initialLog?: boolean
   fitY?: boolean
 }) {
@@ -476,7 +478,13 @@ export function Plot({
       action={
         <>
           {action}
-          <Pick value={scale} options={['Linear', 'Log']} set={set} label={title + ' scale'} />
+          {xAxis ? (
+            <span className="subtle mono">
+              {xAxis.label} = {fmt(xAxis.value(focus), 2)}
+            </span>
+          ) : (
+            <Pick value={scale} options={['Linear', 'Log']} set={set} label={title + ' scale'} />
+          )}
         </>
       }
     >
@@ -511,7 +519,7 @@ export function Plot({
         onPointerLeave={() => onHover()}
       >
         {w > 0 && h > 30 && series.length > 0 && (
-          <svg width={w} height={h} aria-label={title + ' over training steps'}>
+          <svg width={w} height={h} aria-label={title + ' over ' + (xAxis?.label ?? 'training steps')}>
             <defs>
               <linearGradient x1="0" x2="0" y1="0" y2="1" id={id}>
                 <stop offset="0%" stopColor={series[0].color} stopOpacity=".18" />
@@ -526,11 +534,11 @@ export function Plot({
                 </text>
               </g>
             ))}
-            {[...new Set(xTicks)].map((i) => (
+            {[...new Set(xAxis?.ticks ?? xTicks)].map((i) => (
               <g key={i}>
                 <path d={`M${x(i)} ${top}V${bottom}`} stroke="var(--grid)" opacity={0.55} />
                 <text x={x(i)} y={h - 4} textAnchor="middle">
-                  {i}
+                  {xAxis ? fmt(xAxis.value(i), 2) : i}
                 </text>
               </g>
             ))}
@@ -538,7 +546,9 @@ export function Plot({
               if (!points.length) return null
               return (
                 <g key={j}>
-                  {!j && <path d={d + `V${bottom}H${x(points[0][0])}Z`} fill={`url(#${id})`} />}
+                  {!j && !xAxis && (
+                    <path d={d + `V${bottom}H${x(points[0][0])}Z`} fill={`url(#${id})`} />
+                  )}
                   <path
                     d={d}
                     stroke={color}
@@ -579,7 +589,7 @@ export function Plot({
             )}
           </svg>
         )}
-        {hover != null && (
+        {hover != null && !xAxis && (
           <span className="hoverstep" style={{ left: Math.min(w - 72, x(hover) + 6) }}>
             Step {hover}
           </span>

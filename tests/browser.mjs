@@ -544,6 +544,13 @@ try {
       for (const loss of ['MSE', 'Cross-entropy'])
         for (const seed of [2, 3])
           configs.push({ ...tiny, seed, loss, activation, width: 19, batch: 17, depth: 3, lr: 0.004 })
+    // Both dip variants, tiled and scalar. Use fan-in normal weights and
+    // the two learning rates from the depth study.
+    for (const activation of ['Gaussian Dip', 'Fixed Dip']) {
+      const dip = { ...tiny, activation, init: 'Normal' }
+      configs.push({ ...dip, width: 35, depth: 12, lr: 0.001 })
+      configs.push({ ...dip, width: 8, depth: 32, lr: 0.0003 })
+    }
     const cpu = await run(configs)
     const gpuRows = await run(configs.map((c) => ({ ...c, backend: 'WebGPU' })))
     for (let i = 0; i < cpu.length; i++)

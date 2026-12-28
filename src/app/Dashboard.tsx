@@ -6,7 +6,8 @@ import { useState, useMemo } from 'react'
 import { Board } from '../board'
 import { lrAt } from '../config'
 import { type Surface } from '../engine'
-import { presetFor } from '../experiments'
+import { presetFor, dipExperiment, type Experiment } from '../experiments'
+import { useDipPanels } from './GaussianDip'
 import { fmt } from '../format'
 import { Plot, Boundary, getSeries, amber, mint, purple, palette, Pick, Options } from '../plots'
 import { type Run, runName, last, configAt } from '../run'
@@ -23,6 +24,7 @@ export function Dashboard({
   select,
   view,
   onVisibility,
+  previewSweep,
 }: {
   run: Run
   other?: Run
@@ -30,6 +32,7 @@ export function Dashboard({
   select: (i: number) => void
   view?: Surface
   onVisibility: (visible: boolean) => void
+  previewSweep: (experiment: Experiment) => void
 }) {
   const preset = useMemo(() => presetFor(r.c), [r.c])
   const chart = preset?.chart
@@ -40,6 +43,7 @@ export function Dashboard({
     [curvature, setCurve] = useState<string>(chart === 'With 2/η' ? chart : 'Hessian')
   const c = r.c,
     rows = r.rows
+  const dipPanels = useDipPanels(c, preset === dipExperiment ? () => previewSweep(preset) : undefined)
   const props = {
     steps: Math.max(1, r.cancelled ? last(r) : c.steps, other?.c.steps ?? 0),
     t,
@@ -129,6 +133,7 @@ export function Dashboard({
       <Board
         name="dashboard"
         items={[
+          ...dipPanels,
           {
             id: 'boundary',
             content: imageSources[c.dataset] ? (

@@ -1,10 +1,11 @@
 import { canMonitor } from './timing'
 import { imageShape, validationSize } from './images'
 import { type Config, master, checked, registry, limits } from './config'
-import { Op, ops, activationOps, checkpointBlocks } from './abi'
+import { Op, ops, activationOps, checkpointBlocks, nonlinear } from './abi'
+import { type Dip, gaussianDip, fixedDip } from './gaussianDip'
 
 const activations = Object.entries(activationOps).map(([name, op]): [string, Op] => [
-  name.toLowerCase(),
+  name.toLowerCase().replaceAll(' ', '_'),
   op,
 ])
 const functions: [string, Op][] = [
@@ -33,6 +34,7 @@ export interface Tensor {
   cols: number
   layer: number
   offset: number
+  dip?: Dip
 }
 // The memory estimator must use the same tensor capacity as the WASM allocator.
 export const batchCapacity = (c: Config) => c.size
@@ -196,6 +198,19 @@ export function compile(c: Config) {
     cost = emit('Class mean', Op.POOL, 1, 1, emit('Per class', Op.ID, outputs, 1, cost))
   if (cost.cols !== 1 || cost.rows !== 1) throw Error('Objective must return one value per example')
   emit('Mean loss', Op.MEAN, 1, 1, cost)
+  // In custom graphs, count hidden activations along the longest path to
+  // the logits. Parallel branches, unused nodes and the loss don't add depth.
+  let activationDepth = c.depth
+  if (c.model === 'Custom') {
+    const depths: number[] = []
+    for (const p of nodes.slice(0, output))
+      depths[p.id] = Math.max(0, ...p.from.map((id) => depths[id])) + Number(nonlinear.has(p.op))
+    activationDepth = Math.max(1, ...nodes[output].from.map((id) => depths[id]))
+  }
+  for (const p of nodes) {
+    if (p.op === Op.GAUSSIAN_DIP) p.dip = gaussianDip(activationDepth)
+    if (p.op === Op.FIXED_DIP) p.dip = fixedDip
+  }
   const batch = batchCapacity(c),
     scalar = c.precision === 'FP64' ? 8 : 4
   const floats = nodes.reduce(

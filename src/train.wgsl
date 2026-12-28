@@ -5,8 +5,8 @@ struct Command {
   inputs: u32, outputs: u32, x: u32, y: u32,
   param: u32, layer: u32, depth: u32, activation: u32,
   slot: u32, bf16: u32, adam: u32, loss: u32,
-  boundaries: array<vec4u, 5>,
-  sampleWidth: u32,
+  dipA: f32, dipB: f32, dipC: f32, sampleWidth: u32,
+  boundaries: array<vec4u, 9>,
 }
 
 struct Settings {
@@ -42,20 +42,28 @@ fn roundWeight(x: f32, noise:u32, index:u32) -> f32 {
 
 fn sigmoid(x: f32) -> f32 { return 1. / (1. + exp(-x)); }
 
-fn activation(x: f32) -> f32 {
+fn activation(x: f32, index: u32) -> f32 {
   switch c.activation {
     case 0u: { return tanh(x); }
     case 1u: { return max(0., x); }
     case 3u: { return sigmoid(x); }
+    case 6u: {
+      // Save the slope in the unused adjoint slot until backprop reaches it.
+      let dip = c.dipB * exp(-0.5 * x * x);
+      delta[index] = c.dipA + x * dip;
+      return c.dipA * x + c.dipC - dip;
+    }
     default: { return x; }
   }
 }
 
-fn derivative(y: f32) -> f32 {
+fn derivative(index: u32) -> f32 {
+  let y = signal[index];
   switch c.activation {
     case 0u: { return 1. - y * y; }
     case 1u: { return select(0., 1., y > 0.); }
     case 3u: { return y * (1. - y); }
+    case 6u: { return delta[index]; }
     default: { return 1.; }
   }
 }
@@ -101,7 +109,7 @@ fn forward(@builtin(global_invocation_id) id: vec3u) {
     signal[f + c.y] = cost;
     delta[f + c.y] = grad / f32(c.batch);
   } else {
-    signal[f + c.y + j] = activation(z);
+    signal[f + c.y + j] = activation(z, f + c.y + j);
   }
 }
 
@@ -158,7 +166,7 @@ fn backward(@builtin(global_invocation_id) id: vec3u) {
   for (var j = 0u; j < c.outputs; j++) {
     g += delta[f + c.y + j] * state[w + j];
   }
-  delta[f + c.x + i] = g * derivative(signal[f + c.x + i]);
+  delta[f + c.x + i] = g * derivative(f + c.x + i);
 }
 
 // One invocation per parameter. Biases follow the weight matrix contiguously.
@@ -288,8 +296,8 @@ fn tiled(id:vec3u, local:vec3u, mode:u32) {
   }
   if row >= height || col >= width { return; }
   let f = feature(lane,row);
-  if mode == 0u { signal[f + c.y + col] = activation(sum); }
-  else if mode == 1u { delta[f+c.x+col] = sum * derivative(signal[f+c.x+col]); }
+  if mode == 0u { signal[f + c.y + col] = activation(sum, f + c.y + col); }
+  else if mode == 1u { delta[f+c.x+col] = sum * derivative(f+c.x+col); }
   else { storeUpdate(lane, row*c.outputs+col, sum); }
 }
 @compute @workgroup_size(16,16)

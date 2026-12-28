@@ -9,6 +9,8 @@ const gpuActivations = new Map([
   ['ReLU', 1],
   ['Sigmoid', 3],
   ['Identity', 5],
+  ['Gaussian Dip', 6],
+  ['Fixed Dip', 6],
 ])
 const gpuStorage = new Map([
   ['FP32', 0],
@@ -39,6 +41,9 @@ export function denseLayout(c: Config, g: Graph, lanes: number, batch: number) {
   const activation = gpuActivations.get(c.model === 'MLP' ? c.activation : 'Identity')
   const storage = gpuStorage.get(c.precision)
   if (activation === undefined || storage === undefined) throw Error('Unsupported WebGPU configuration')
+  // Both shader commands store these three FP32 coefficients at word 16.
+  const dip = g.nodes.find((p) => p.dip)?.dip
+  const dipWords = new Uint32Array(new Float32Array(dip ? [dip.a, dip.b, dip.c] : [0, 0, 0]).buffer)
   const features = featureCount(c, g)
   const blocks = checkpointBlocks(master(c.precision)).length
   const command = (layer: number) => {
@@ -61,7 +66,7 @@ export function denseLayout(c: Config, g: Graph, lanes: number, batch: number) {
       activation,
     ]
   }
-  return { features, blocks, storage, command }
+  return { features, blocks, storage, command, dipWords }
 }
 
 export function laneLimit(c: Config, g: Graph) {

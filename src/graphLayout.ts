@@ -1,7 +1,6 @@
-import { Op, ops } from './abi'
+import { Op, ops, nonlinear } from './abi'
 import type { Graph, Tensor } from './graph'
 
-const nonlinear = new Set<Op>([Op.TANH, Op.RELU, Op.SIGMOID, Op.SILU, Op.SIN, Op.GELU, Op.SOFTMAX])
 export const roles = ['Input', 'Parameter', 'Operation', 'Activation', 'Output', 'Loss'] as const
 export type Role = (typeof roles)[number]
 export function role(g: Graph, p: Tensor): Role {

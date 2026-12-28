@@ -26,6 +26,14 @@ algebraic eigenvalue against an explicitly constructed dense Hessian.
 A binary model exercises SGD, AdamW, RMSProp and AdaGrad for 240 steps at
 two learning rates. Separate cases check BF16, FP16 and both FP8 casts.
 
+The [Gaussian Dip checks](../tests/engine.mjs) compare the coefficients with
+the numerical table in *A depth-scaled Gaussian Dip* and test forward values,
+adjoints and INT8 activation storage. A [Rust test](../engine/src/tests.rs)
+checks gradients and Hessian-vector products against central differences.
+The browser suite compares both dip variants across WASM and WebGPU with
+12 and 32 hidden layers. FP32 rounding can accumulate across updates,
+especially in deep networks. Use the same backend for matched comparisons.
+
 The [image and timing tests](../tests/studies.mjs) check the ten-class
 losses directly from logits. They compare gradients and Hessian-vector
 products with central differences in FP64 across MLP, CNN and transformer

@@ -27,6 +27,8 @@ pub const LOG: u32 = 22;
 pub const CE: u32 = 23;
 pub const HALF_SQUARED: u32 = 24;
 pub const GELU: u32 = 25;
+pub const GAUSSIAN_DIP: u32 = 26;
+pub const FIXED_DIP: u32 = 27;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Node {
@@ -35,8 +37,12 @@ pub struct Node {
     pub b: usize,
     pub rows: usize,
     pub cols: usize,
+    pub dip: [f64; 3],
 }
 impl Node {
+    fn rounds_activation(&self) -> bool {
+        matches!(self.op, TANH..=SIN | NORM | GELU | GAUSSIAN_DIP | FIXED_DIP)
+    }
     pub fn len(&self, n: usize) -> usize {
         self.rows
             * self.cols
@@ -92,7 +98,7 @@ impl<T: Real> Graph<T> {
             let a = &inputs[node.a][..self.nodes[node.a].len(n)];
             let b = &inputs[node.b][..self.nodes[node.b].len(n)];
             forward(node, n, a, b, out);
-            if self.act_format != 0 && matches!(node.op, TANH..=SIN | NORM | GELU) {
+            if self.act_format != 0 && node.rounds_activation() {
                 for y in out {
                     *y = T::n(quantize(y.val() as f32, self.act_format) as f64)
                 }
@@ -429,6 +435,12 @@ fn forward<T: Real>(node: Node, n: usize, a: &[T], b: &[T], out: &mut [T]) {
                 }
             }
         }
+        GAUSSIAN_DIP | FIXED_DIP => {
+            let [linear, amplitude, offset] = node.dip.map(T::n);
+            for (&x, y) in a.iter().zip(out) {
+                *y = linear * x + offset - amplitude * (T::n(-0.5) * x * x).exp();
+            }
+        }
         MEAN => out[0] = a.iter().fold(zero, |s, &x| s + x) / T::n(a.len() as f64),
         _ => {
             for (i, y) in out.iter_mut().enumerate() {
@@ -475,7 +487,7 @@ impl<'a, T> Inputs<'a, T> {
     fn new(nodes: &[Node], v: &'a [Vec<T>], i: usize, n: usize, act_format: u32) -> Self {
         let node = nodes[i];
         let values = |j: usize| &v[j][..nodes[j].len(n)];
-        let rounded = act_format != 0 && matches!(node.op, TANH..=SIN | NORM | GELU);
+        let rounded = act_format != 0 && node.rounds_activation();
         Self {
             a: values(node.a),
             b: values(node.b),
@@ -632,6 +644,13 @@ fn pullback<T: Real>(
                         );
                     }
                 }
+            }
+        }
+        GAUSSIAN_DIP | FIXED_DIP => {
+            // Differentiate from the preactivation even when the output was rounded.
+            let [linear, amplitude, _] = node.dip.map(T::n);
+            for ((u, &x), &g) in dst.iter_mut().zip(a).zip(d) {
+                *u += (linear + x * (amplitude * (T::n(-0.5) * x * x).exp())) * g;
             }
         }
         TANH | SIGMOID | EXP if output.is_some() => {

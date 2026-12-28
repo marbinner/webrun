@@ -27,6 +27,8 @@ export const Op = {
   CE: 23,
   HALF_SQUARED: 24,
   GELU: 25,
+  GAUSSIAN_DIP: 26,
+  FIXED_DIP: 27,
 } as const
 export type Op = (typeof Op)[keyof typeof Op]
 export const ops: Record<Op, string> = {
@@ -56,6 +58,8 @@ export const ops: Record<Op, string> = {
   [Op.CE]: 'Softmax cross-entropy',
   [Op.HALF_SQUARED]: 'Half-squared error',
   [Op.GELU]: 'GELU',
+  [Op.GAUSSIAN_DIP]: 'Gaussian Dip',
+  [Op.FIXED_DIP]: 'Fixed Dip',
 }
 
 export const activationOps = {
@@ -65,8 +69,12 @@ export const activationOps = {
   Sigmoid: Op.SIGMOID,
   Sin: Op.SIN,
   GELU: Op.GELU,
+  'Gaussian Dip': Op.GAUSSIAN_DIP,
+  'Fixed Dip': Op.FIXED_DIP,
   Identity: Op.ID,
 }
+export const nonlinear = new Set<Op>([...Object.values(activationOps), Op.SOFTMAX])
+nonlinear.delete(Op.ID)
 export const optimizerCodes = { SGD: 0, AdamW: 1, RMSProp: 2, AdaGrad: 3, Custom: 4 }
 export const storageCodes = { FP32: 0, BF16: 1, FP16: 2, 'FP8 E4M3': 3, 'FP8 E5M2': 4, INT8: 5 }
 

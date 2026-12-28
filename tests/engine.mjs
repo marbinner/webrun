@@ -34,6 +34,67 @@ try {
   assert.equal(Object.keys(ops).length, Object.keys(Op).length)
   for (const activation of acts)
     assert.equal(ops[compile({ ...base, activation }).nodes[6].op], activation)
+  // Numerical coefficients from A depth-scaled Gaussian Dip, p. 1.
+  const { gaussianDip, fixedDip } = await server.ssrLoadModule('/src/gaussianDip.ts')
+  for (const [depth, alpha, a, c, b] of [
+    [6, 0.25, 0.8660254, 0.4192505, 1.1397535],
+    [8, 0.217112, 0.8848097, 0.3907018, 1.0621423],
+    [12, 0.146054, 0.9240918, 0.3204503, 0.8711603],
+    [16, 0.110058, 0.9433672, 0.2781731, 0.7562274],
+    [32, 0.05543, 0.97189, 0.197413, 0.536677],
+    [64, 0.027818, 0.9859931, 0.1398501, 0.3801896],
+  ]) {
+    const d = gaussianDip(depth)
+    near(d.alpha, alpha, 5e-7)
+    near(d.a, a, 1e-7)
+    near(d.b, b, 1e-7)
+    near(d.c, c, 1e-7)
+  }
+  assert.ok(gaussianDip(7).alpha < 0.25)
+  for (const activation of ['Gaussian Dip', 'Fixed Dip']) {
+    const dip = activation === 'Gaussian Dip' ? gaussianDip(12) : fixedDip
+    const { a, b, c } = dip
+    const m = make({ activation, depth: 12, precision: 'FP64' })
+    const hidden = m.graph.nodes.filter((p) => p.dip)
+    assert.equal(hidden.length, 12)
+    assert.ok(hidden.every((p) => p.dip === dip && p.id < m.graph.output))
+    m.grad(0)
+    for (const p of hidden) {
+      const input = m.graph.nodes[p.from[0]]
+      const values = m.view(p)
+      const grads = m.view(p, 1)
+      const upstream = m.view(input, 1)
+      for (const [i, x] of m.view(input).entries()) {
+        const e = Math.exp(-0.5 * x * x)
+        near(values[i], a * x + c - b * e)
+        near(upstream[i], grads[i] * (a + b * x * e))
+      }
+    }
+  }
+  const rounded = make({ activation: 'Gaussian Dip', depth: 12, actFormat: 'INT8' })
+  rounded.grad(0)
+  const [input, act] = rounded.graph.nodes.slice(5, 7)
+  for (const [i, x] of rounded.view(input).entries()) {
+    const { a, b, c } = act.dip
+    const e = Math.exp(-0.5 * x * x)
+    const q = Math.round((a * x + c - b * e) * 127)
+    near(rounded.view(act)[i], Math.min(127, Math.max(-127, q)) / 127, 1e-7)
+    near(rounded.view(input, 1)[i], rounded.view(act, 1)[i] * (a + b * x * e), 1e-6)
+  }
+  const custom = make({
+    model: 'Custom',
+    graph: [
+      'a = gaussian_dip(dense(x, 4))',
+      'b = fixed_dip(a)',
+      'c = tanh(a)',
+      'h = gaussian_dip(gaussian_dip(gaussian_dip(gaussian_dip(gaussian_dip(add(b, c))))))',
+      'out = dense(h, 1)',
+      'unused = gaussian_dip(h)',
+    ].join('\n'),
+  })
+  assert.equal(custom.graph.nodes.find((p) => p.name === 'a').dip, gaussianDip(7))
+  assert.equal(custom.graph.nodes.find((p) => p.name === 'b').dip, fixedDip)
+  assert.ok(Number.isFinite(custom.grad(0)))
   assert.equal(expand(base, roundingStudy).length, 40)
   for (const e of experiments) {
     const trials = process.env.WEBRUN_PRESETS ? expand(e.config, e.axes) : [e.config]

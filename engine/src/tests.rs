@@ -20,6 +20,7 @@ fn check(ops: &[(u32, usize, usize, usize, usize)]) {
                 b,
                 rows,
                 cols,
+                dip: [0.9240918, 0.8711603, 0.3204503],
             },
             n,
         );
@@ -62,6 +63,18 @@ fn check(ops: &[(u32, usize, usize, usize, usize)]) {
         g.run(n, end, true);
     }
 }
+#[test]
+fn gaussian_dip_gradient_and_hvp() {
+    check(&[
+        (INPUT, 0, 0, 1, 2),
+        (PARAM, 0, 0, 2, 1),
+        (MM, 0, 1, 1, 1),
+        (GAUSSIAN_DIP, 2, 0, 1, 1),
+        (SQUARE, 3, 0, 1, 1),
+        (MEAN, 4, 0, 1, 1),
+    ]);
+}
+
 #[test]
 fn shared_branch() {
     check(&[
@@ -115,6 +128,7 @@ fn per_edge_contributions_sum_to_shared_adjoint() {
                 b,
                 rows: 1,
                 cols: 1,
+                dip: [0.; 3],
             },
             3,
         );
@@ -143,6 +157,7 @@ fn stored_weight_stalls_but_momentum_accumulates() {
             b: 0,
             rows: 1,
             cols: 2,
+            dip: [0.; 3],
         },
         1,
     );
@@ -185,6 +200,7 @@ fn master_accumulates_sub_ulp_updates() {
             b: 0,
             rows: 1,
             cols: 1,
+            dip: [0.; 3],
         },
         1,
     );

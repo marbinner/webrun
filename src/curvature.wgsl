@@ -6,6 +6,7 @@ struct Command {
   inputs: u32, outputs: u32, x: u32, y: u32,
   param: u32, layer: u32, depth: u32, activation: u32,
   iter: u32, blocks: u32, iters: u32, loss: u32,
+  dipA: f32, dipB: f32, dipC: f32,
 }
 @group(0) @binding(0) var<uniform> c: Command;
 @group(0) @binding(1) var<storage, read_write> state: array<f32>;
@@ -28,13 +29,22 @@ fn inputAt(lane:u32, b:u32, i:u32) -> vec2f {
 fn mul(a:vec2f,b:vec2f) -> vec2f {
   return vec2f(a.x*b.x,a.x*b.y+a.y*b.x);
 }
-fn activation(z:vec2f) -> vec2f {
+fn activation(z:vec2f, index:u32) -> vec2f {
   if c.activation==0u { let y=tanh(z.x); return vec2f(y,z.y*(1.-y*y)); }
   if c.activation==1u { return select(vec2f(0.),z,z.x>0.); }
   if c.activation==3u { let y=1./(1.+exp(-z.x)); return vec2f(y,z.y*y*(1.-y)); }
+  if c.activation==6u {
+    let dip=c.dipB*exp(-0.5*z.x*z.x);
+    let slope=c.dipA+z.x*dip;
+    // Cache the slope and its directional derivative before the reverse pass.
+    adj[index]=vec2f(slope, z.y*dip*(1.-z.x*z.x));
+    return vec2f(c.dipA*z.x+c.dipC-dip, z.y*slope);
+  }
   return z;
 }
-fn derivative(y:vec2f) -> vec2f {
+fn derivative(index:u32) -> vec2f {
+  let y=signal[index];
+  if c.activation==6u {return adj[index];}
   if c.activation==0u {return vec2f(1.-y.x*y.x,-2.*y.x*y.y);}
   if c.activation==1u {return vec2f(select(0.,1.,y.x>0.),0.);}
   if c.activation==3u {return vec2f(y.x*(1.-y.x),y.y*(1.-2.*y.x));}
@@ -82,7 +92,7 @@ fn product(id:vec3u, local:vec3u, mode:u32) {
   if mode==2u {
     basis[q(lane,c.iter+1u)+c.param+row*c.outputs+col]=sum.y;
   } else if mode==1u {
-    adj[f+c.x+col]=mul(sum,derivative(signal[f+c.x+col]));
+    adj[f+c.x+col]=mul(sum,derivative(f+c.x+col));
   } else if c.layer+1u==c.depth {
     let y=1./(1.+exp(-sum.x));
     let error=y-samples[(lane*c.batch+row)*3u+2u];
@@ -92,7 +102,7 @@ fn product(id:vec3u, local:vec3u, mode:u32) {
       g=2.*slope*vec2f(error,(slope+error*(1.-2.*y))*sum.y);
     }
     adj[f+c.y]=g/f32(c.batch);
-  } else {signal[f+c.y+col]=activation(sum);}
+  } else {signal[f+c.y+col]=activation(sum,f+c.y+col);}
 }
 @compute @workgroup_size(16,16)
 fn forward(@builtin(global_invocation_id) id:vec3u,@builtin(local_invocation_id) l:vec3u){product(id,l,0u);}

@@ -26,7 +26,7 @@ import { type Config, base, checked, limits } from './config'
 import { ContinueTraining } from './continue'
 import { Controls, Fork } from './controls'
 import { type State } from './engine'
-import { type Experiment, presetFor } from './experiments'
+import { type Experiment, dipExperiment, presetFor } from './experiments'
 import { compact, elapsed } from './format'
 import { compile, validate } from './graph'
 import { Inspector } from './inspector'
@@ -54,8 +54,10 @@ const RunSetup = lazy(() => import('./setup'))
 const ExperimentLibrary = lazy(() => import('./ExperimentLibrary'))
 const Dock = lazy(async () => ({ default: (await import('./setup')).Dock }))
 
+const dipHash = 'gaussian-dip'
 function initial() {
   const hash = location.hash.slice(1)
+  if (hash === dipHash) return dipExperiment.config
   if (hash)
     try {
       const c = checked(JSON.parse(decodeURIComponent(hash)))
@@ -300,9 +302,10 @@ function App() {
       ?.requestAdapter()
       .then((a) => setGPU(!!a))
       .catch(() => {})
-    // Shared experiments require an explicit launch so a link cannot start a large job.
-    launch(base)
-    if (location.hash) {
+    // Only a built-in preset may auto-start. Shared JSON still requires an explicit launch.
+    const showcase = first === dipExperiment.config
+    launch(showcase ? first : base)
+    if (location.hash && !showcase) {
       setC(first)
       say(
         first === base
@@ -361,7 +364,8 @@ function App() {
     !modal,
   )
   async function share() {
-    const url = location.href.split('#')[0] + '#' + encodeURIComponent(JSON.stringify(c))
+    const hash = draftPreset === dipExperiment ? dipHash : encodeURIComponent(JSON.stringify(c))
+    const url = location.href.split('#')[0] + '#' + hash
     try {
       await navigator.clipboard.writeText(url)
       say('Configuration link copied')
@@ -580,6 +584,7 @@ function App() {
                 select={go}
                 view={surface}
                 onVisibility={setSurfaceVisible}
+                previewSweep={previewSweep}
               />
             )}
             <Timeline

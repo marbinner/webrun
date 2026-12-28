@@ -314,6 +314,33 @@ const imagePresets: Experiment[] = ['MNIST', 'Fashion-MNIST', 'CIFAR-10'].map((d
   score: 'Accuracy',
 }))
 
+export const dipExperiment: Experiment = {
+  title: 'Gaussian Dip · Spirals',
+  topic: 'Signal flow',
+  question: 'How does a gentler activation change learning in a deep network?',
+  watch:
+    'Slide the preview from 4 to 32 layers. Watch the slope range narrow, then compare the two dips in the sweep. At 4 layers they give identical results. At 32, compare step 40 with the final step for each seed.',
+  config: setup({
+    dataset: 'Spirals',
+    noise: 0.1,
+    activation: 'Gaussian Dip',
+    // Keep the same arithmetic for both seeds, variants and all three depths.
+    backend: 'WASM',
+    init: 'Normal',
+    depth: 12,
+    width: 48,
+    size: 512,
+    batch: 64,
+    lr: 0.001,
+    steps: 200,
+    valid: 8,
+    probe: 50,
+  }),
+  axes: { depth: [4, 12, 32], activation: ['Gaussian Dip', 'Fixed Dip'], seed },
+  score: 'Accuracy',
+  tensor: 'Gaussian Dip',
+}
+
 export const experiments: Experiment[] = [
   {
     title: 'Two moons · MLP',
@@ -462,6 +489,7 @@ export const experiments: Experiment[] = [
     score: 'Validation loss',
     tensor: 'W1',
   },
+  dipExperiment,
   ...imagePresets,
   {
     title: 'Edge of stability',

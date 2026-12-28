@@ -59,7 +59,7 @@ export const registry = {
   dataset: { title: 'Dataset', options: datasets },
   model: { title: 'Architecture', options: models },
   width: { title: 'Width', min: 1, max: 4096, int: true },
-  depth: { title: 'Hidden layers', min: 1, max: 16, int: true },
+  depth: { title: 'Hidden layers', min: 1, max: 32, int: true },
   activation: { title: 'Activation', options: acts },
   optimizer: { title: 'Optimizer', options: optims },
   lr: { title: 'Learning rate', min: 1e-8, max: 100 },
