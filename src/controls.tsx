@@ -12,16 +12,21 @@ import {
 } from 'lucide-react'
 import { type Config, base, registry, type Field, datasets, precisionInfo } from './config'
 import { Mini } from './plots'
+import type { Experiment } from './experiments'
 import { Modal, type Change, FieldBox } from './ui'
 
 export function Controls({
   c,
+  preset,
+  browse,
   change,
   open,
   primary,
   dirty,
 }: {
   c: Config
+  preset?: Experiment
+  browse: () => void
   change: Change
   open: (m: string) => void
   primary: ReactNode
@@ -31,7 +36,14 @@ export function Controls({
   return (
     <aside className="sidebar">
       <div className="config-title">
-        <h2>Experiment</h2>
+        {preset ? (
+          <button className="preset-name" title={preset.watch} onClick={browse}>
+            <span>{preset.title}</span>
+            <ChevronDown />
+          </button>
+        ) : (
+          <h2>Experiment</h2>
+        )}
         {dirty && <i className="dirty" title="Settings changed" />}
         <span className="spacer" />
         <button className="icon" title="Reset settings" onClick={() => change(base)}>

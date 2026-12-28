@@ -9,6 +9,26 @@ files, including the fonts, worker and WebAssembly module.
 
 ![Webrun showing the two moons decision boundary, loss, gradient norm and Hessian eigenvalue at step 300](docs/playground.png)
 
+## Experiment presets
+
+Open [**Presets**](docs/presets.png) in the top bar. Search the 20 examples by
+topic, dataset, model or optimizer. Each shows the training points, a question,
+the starting settings and a suggestion for what to inspect.
+
+- **Run preset** starts a new run. Click the experiment name in the sidebar
+  to revisit the guide. **Load settings** lets you make changes before training.
+- **Preview sweep** opens an editable comparison in Sweeps. Check the axes
+  and run count before starting. **Show last sweep** returns to the previous
+  results until you start a new sweep.
+
+| Topic | Try this first | What to look for |
+| --- | --- | --- |
+| Optimization | Edge of stability | Compare the loss spike near step 82 with the Hessian curve and the dashed 2/η reference. Fork before the spike. |
+| Signal flow | Two paths, one gradient | In Graph, check that the two contributions at `h` sum to the gradient at the same index. |
+| Architectures | Attention in two dimensions | Inspect the two rows of attention probabilities for one example. |
+| Generalization | Memorizing noisy moons | Find the lowest validation loss, then compare the decision boundary with the final step. |
+| Precision | Lost updates in BF16 | Compare the fraction of unchanged weights across rounding policies and learning rates. |
+
 ## Try an experiment
 
 1. **Playground** opens with a 300-step MLP on two moons. Drag across a plot
@@ -47,11 +67,15 @@ the start step and exclude the stop step. This record contains the configuration
 and backend for each interval. The experiment editor and share links use a
 single draft configuration.
 
-Select [**Compact**](docs/compact.png) next to **Train more** to fit more
-panels on screen. The grid adapts to the available width. At 1280 × 720,
-the Playground fits nine panels with the standard sidebar. Select **Compact**
-again to return to the original size. Playground and Metrics share this
-preference on your device.
+**Compact** is the default for new layouts. At 1280 × 720 the Playground
+fits nine single panels with the standard sidebar. Toggle **Compact** next
+to **Train more** to switch density. Playground and Metrics share this
+preference and keep separate layouts.
+
+The [grid icon](docs/compact.png) next to the fullscreen arrows sets one
+panel's size in columns × rows. Choose 2 × 2 or 3 × 2 to give a chart more
+space, or 1 × 1 to shrink it. The picker supports up to 4 × 3. A wide panel
+fits the available columns and regains its saved width when space returns.
 
 Scroll the Playground for validation accuracy, parameter norm, learning rate,
 relative gradient norm, stalled updates and Lanczos residuals. Drag the grip

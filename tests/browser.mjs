@@ -1,4 +1,5 @@
 import { checkReplay } from './replay.mjs'
+import { checkWorkspace } from './workspace.mjs'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
@@ -56,6 +57,9 @@ try {
         })
       )
     }, expected)
+  assert.equal(await density.getAttribute('aria-pressed'), 'true')
+  await checkGrid(9)
+  await density.click()
   assert.equal(await density.getAttribute('aria-pressed'), 'false')
   await checkGrid(4)
   await density.click()
@@ -181,6 +185,13 @@ try {
   await density.click()
   assert.ok((await openMetric.boundingBox()).height < originalHeight)
   assert.equal(await p.locator('.metric-grid .collapsed').count(), 1)
+  const compactMetric = await openMetric.boundingBox()
+  await openMetric.locator('.panel-size').click()
+  await click('2 × 2')
+  const resized = await openMetric.boundingBox()
+  assert.ok(resized.width > 2 * compactMetric.width && resized.height > 2 * compactMetric.height)
+  await openMetric.locator('.panel-size').click()
+  await click('1 × 1')
   await click('Performance')
   await click('Run benchmark')
   await p.locator('.perf .table-wrap tbody tr').nth(1).waitFor()
@@ -612,6 +623,7 @@ try {
     console.log('Saved full-length pilot results')
   }
   assert.deepEqual(errors, [])
+  await checkWorkspace(browser, url)
 } finally {
   await browser?.close()
   server.httpServer.close()

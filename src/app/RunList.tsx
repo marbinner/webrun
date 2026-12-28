@@ -1,5 +1,6 @@
 import { ChevronRight } from 'lucide-react'
 import { fmt, elapsed } from '../format'
+import { presetFor } from '../experiments'
 import { type Run, runName, status } from '../run'
 
 export const names: Record<string, string> = {
@@ -30,7 +31,7 @@ export function RunList({
             </small>
           </div>
           <div>
-            {names[r.c.dataset]} · {r.c.model} {r.c.depth} × {r.c.width}
+            {presetFor(r.c)?.title ?? names[r.c.dataset]} · {r.c.model} {r.c.depth} × {r.c.width}
             <small>
               {r.c.optimizer} · η {fmt(r.c.lr, 6)} · seed {r.c.seed}
             </small>

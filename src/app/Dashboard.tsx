@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Pause, Play, SkipBack, SkipForward } from 'l
 import { Board } from '../board'
 import { lrAt } from '../config'
 import { type Surface } from '../engine'
+import { presetFor } from '../experiments'
 import { fmt } from '../format'
 import { Plot, Boundary, getSeries, amber, mint, purple, palette, Pick, Options } from '../plots'
 import { type Run, runName, last, configAt } from '../run'
@@ -27,10 +28,11 @@ export function Dashboard({
   view?: Surface
   onVisibility: (visible: boolean) => void
 }) {
+  const chart = useMemo(() => presetFor(r.c)?.chart, [r.c])
   const [hover, onHover] = useState<number>(),
-    [gradient, setGrad] = useState('Global'),
+    [gradient, setGrad] = useState<string>(chart === 'By layer' ? chart : 'Global'),
     [loss, setLoss] = useState('Loss'),
-    [curvature, setCurve] = useState('Hessian')
+    [curvature, setCurve] = useState<string>(chart === 'With 2/η' ? chart : 'Hessian')
   const c = r.c,
     rows = r.rows
   const props = {

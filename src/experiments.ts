@@ -1,0 +1,324 @@
+import { base, checked, type Axes, type Config } from './config'
+import type { Score } from './sweep'
+
+export type Experiment = {
+  title: string
+  topic: 'Optimization' | 'Signal flow' | 'Architectures' | 'Generalization' | 'Precision'
+  question: string
+  watch: string
+  config: Config
+  // The first two axes orient the heatmap. Additional axes become filters.
+  axes: Axes
+  score: Score
+  chart?: 'With 2/η' | 'By layer'
+  tensor?: string
+}
+
+// Small enough to explore on a CPU. Resolve against the same defaults and
+// ranges as the editor, never against the user's current draft.
+function setup(changes: Partial<Config>) {
+  return checked({
+    ...base,
+    size: 256,
+    width: 16,
+    batch: 32,
+    steps: 180,
+    probe: 30,
+    probeSize: 64,
+    iters: 6,
+    ...changes,
+  })
+}
+const sgd = { optimizer: 'SGD', momentum: 0, lr: 0.1 }
+const seed = [7, 11]
+
+export const experiments: Experiment[] = [
+  {
+    title: 'Edge of stability',
+    topic: 'Optimization',
+    question: 'How close does the largest Hessian eigenvalue get to 2/η during full-batch descent?',
+    watch:
+      'Line up loss spikes with the dashed 2/η reference. Fork just before a spike and halve the learning rate.',
+    config: setup({
+      ...sgd,
+      lr: 1.25,
+      size: 128,
+      batch: 128,
+      steps: 240,
+      probe: 5,
+      probeSize: 0,
+      iters: 10,
+      valid: 5,
+    }),
+    axes: { lr: [0.5, 1, 1.25, 1.5], width: [8, 16], seed },
+    score: 'Hessian λmax',
+    chart: 'With 2/η',
+  },
+  {
+    title: 'Momentum and overshoot',
+    topic: 'Optimization',
+    question: 'When does momentum help a network escape a plateau, and when does it overshoot?',
+    watch:
+      'Compare the early loss oscillations across momentum values. Use the same step size and seed for each pair.',
+    config: setup({ ...sgd, momentum: 0.9, lr: 0.3, batch: 128, size: 128, dataset: 'Circles' }),
+    axes: { lr: [0.03, 0.1, 0.3], momentum: [0, 0.7, 0.9, 0.97], seed },
+    score: 'Training loss',
+  },
+  {
+    title: 'Mini-batch noise',
+    topic: 'Optimization',
+    question: 'How much does the gradient fluctuate when you shrink the batch?',
+    watch:
+      'Compare the jagged training curve with the smoother validation curve. All trials take the same number of updates, so larger batches see more examples.',
+    config: setup({ ...sgd, lr: 0.2, batch: 4, valid: 5, noise: 0.24 }),
+    axes: { batch: [4, 16, 64, 256], lr: [0.05, 0.2], seed },
+    score: 'Gradient norm',
+    tensor: 'W1',
+  },
+  {
+    title: 'Optimizer sensitivity',
+    topic: 'Optimization',
+    question: 'Does a learning rate that works for AdamW also work for SGD?',
+    watch:
+      'Read across each optimizer’s row to find a useful range. SGD uses momentum 0.9. Check both seeds before picking a winner.',
+    config: setup({ dataset: 'Spirals', noise: 0.06, lr: 0.01, activation: 'SiLU' }),
+    axes: { lr: [0.001, 0.01, 0.05, 0.1], optimizer: ['SGD', 'AdamW', 'AdaGrad', 'RMSProp'], seed },
+    score: 'Validation loss',
+  },
+  {
+    title: 'Learning rate schedules',
+    topic: 'Optimization',
+    question: 'What changes when the learning rate approaches zero at the end of training?',
+    watch:
+      'Match the learning rate panel to the last 50 steps of loss. The schedules share a starting rate but spend different amounts of time at high rates.',
+    config: setup({ dataset: 'Teacher', lr: 0.04, schedule: 'Cosine', noise: 0.08 }),
+    axes: { lr: [0.01, 0.04, 0.1], schedule: ['Constant', 'Cosine', 'Linear'], seed },
+    score: 'Validation loss',
+  },
+  {
+    title: 'Vanishing gradients',
+    topic: 'Signal flow',
+    question: 'How much of the loss signal reaches the first layer of a deep sigmoid network?',
+    watch:
+      'Scrub to step 0 and compare the gradient norms of the first and last layers. In Graph, compare W1 against the readout.',
+    config: setup({ ...sgd, depth: 6, activation: 'Sigmoid', dataset: 'Circles' }),
+    axes: { depth: [2, 4, 6], activation: ['Sigmoid', 'Tanh', 'SiLU'], seed },
+    score: 'Training loss',
+    chart: 'By layer',
+    tensor: 'W1',
+  },
+  {
+    title: 'Residual shortcuts',
+    topic: 'Signal flow',
+    question: 'Do skip connections keep gradients alive as the network gets deeper?',
+    watch:
+      'Compare the plain and residual models at the same depth. Inspect the two gradient contributions at the first skip connection in Graph.',
+    config: setup({ model: 'Residual', depth: 5, dataset: 'XOR', lr: 0.006, scale: 0.7 }),
+    axes: { depth: [2, 5, 7], model: ['MLP', 'Residual'], seed },
+    score: 'Accuracy',
+    chart: 'By layer',
+    tensor: 'Tanh',
+  },
+  {
+    title: 'ReLU at initialization',
+    topic: 'Signal flow',
+    question: 'How does initialization affect the fraction of activations that are exactly zero?',
+    watch:
+      'Open Graph at step 0. Read Zeros for each ReLU and compare the gradient scales. A zero on one batch alone does not establish a dead unit.',
+    config: setup({
+      activation: 'ReLU',
+      depth: 4,
+      init: 'He',
+      dataset: 'Spirals',
+      noise: 0.05,
+      lr: 0.005,
+    }),
+    axes: { scale: [0.4, 1, 1.6], init: ['Xavier', 'He', 'Normal'], seed },
+    score: 'Gradient norm',
+    chart: 'By layer',
+    tensor: 'ReLU',
+  },
+  {
+    title: 'Two paths, one gradient',
+    topic: 'Signal flow',
+    question: 'How do gradients combine when two branches reuse the same hidden tensor?',
+    watch:
+      'In Graph, select h. Switch between the two Via signals and add their values at one index. Compare the sum with Gradient.',
+    config: setup({
+      model: 'Custom',
+      dataset: 'XOR',
+      graph: 'h = tanh(dense(x, 16))\nbranch = sin(dense(h, 16))\nout = dense(add(h, branch), 1)',
+    }),
+    axes: { scale: [0.5, 1, 2], lr: [0.003, 0.012], seed },
+    score: 'Accuracy',
+    tensor: 'h',
+  },
+  {
+    title: 'Can a line solve XOR?',
+    topic: 'Architectures',
+    question: 'Can adding depth alone bend a linear decision boundary?',
+    watch:
+      'Open a trial for each architecture and scrub the decision boundary. Deep linear layers still compose to one affine map.',
+    config: setup({ dataset: 'XOR', noise: 0, width: 8, lr: 0.02 }),
+    axes: { model: ['Linear', 'Deep linear', 'MLP'], seed: [7, 11, 19] },
+    score: 'Accuracy',
+  },
+  {
+    title: 'Fitting spirals',
+    topic: 'Architectures',
+    question: 'How many hidden units does it take to follow the inner turns of the spirals?',
+    watch:
+      'Look at the center of the decision boundary and compare the validation points. Try sinusoidal activations at the same width.',
+    config: setup({
+      dataset: 'Spirals',
+      activation: 'Sin',
+      width: 32,
+      steps: 300,
+      noise: 0.04,
+      scale: 1.5,
+    }),
+    axes: { width: [4, 16, 32], activation: ['Tanh', 'ReLU', 'Sin'], seed },
+    score: 'Accuracy',
+  },
+  {
+    title: 'Attention in two dimensions',
+    topic: 'Architectures',
+    question: 'When each coordinate is a token, how strongly does it attend to the other coordinate?',
+    watch:
+      'In Graph, inspect Softmax. Each pair of rows is a 2 × 2 attention matrix for one example. Compare the diagonal entries early and late.',
+    config: setup({
+      model: 'Transformer',
+      dataset: 'XOR',
+      depth: 1,
+      width: 8,
+      batch: 16,
+      size: 128,
+      lr: 0.005,
+      steps: 120,
+      noise: 0,
+      probeSize: 16,
+      iters: 4,
+    }),
+    axes: { width: [4, 8, 16], depth: [1, 2], seed },
+    score: 'Accuracy',
+    tensor: 'Softmax',
+  },
+  {
+    title: 'Convolution on coordinates',
+    topic: 'Architectures',
+    question: 'Can a shared filter and mean pooling learn concentric decision regions?',
+    watch:
+      'Inspect 1D patches in Graph to see the zero padding around the two coordinates. Compare with an MLP at equal width and check parameter counts.',
+    config: setup({ model: 'CNN', dataset: 'Circles', width: 8, activation: 'ReLU', init: 'He' }),
+    axes: { width: [4, 8, 16], model: ['CNN', 'MLP'], seed },
+    score: 'Accuracy',
+    tensor: '1D patches',
+  },
+  {
+    title: 'Memorizing noisy moons',
+    topic: 'Generalization',
+    question: 'When does fitting a tiny, noisy training set start hurting validation loss?',
+    watch:
+      'Find the minimum of validation loss and scrub forward. Switch the boundary overlay to Validation to see which regions changed.',
+    config: setup({
+      size: 48,
+      batch: 48,
+      width: 32,
+      noise: 0.36,
+      activation: 'ReLU',
+      steps: 450,
+      valid: 5,
+      probeSize: 0,
+      probe: 50,
+    }),
+    axes: { width: [8, 32], noise: [0.12, 0.36], seed },
+    score: 'Validation loss',
+  },
+  {
+    title: 'Teacher and student',
+    topic: 'Generalization',
+    question: 'How much data does a narrow student need to imitate a fixed nonlinear teacher?',
+    watch:
+      'Compare accuracy at equal sample counts. The teacher is fixed across trials. Larger sample counts also enlarge the held-out set.',
+    config: setup({
+      dataset: 'Teacher',
+      width: 4,
+      depth: 1,
+      size: 128,
+      noise: 0,
+      lr: 0.03,
+      probeSize: 32,
+      steps: 240,
+    }),
+    axes: { size: [32, 128, 512], width: [2, 4, 16], seed },
+    score: 'Accuracy',
+  },
+  {
+    title: 'Loss and saturation',
+    topic: 'Generalization',
+    question: 'How do confidently wrong predictions affect the gradients of two classification losses?',
+    watch:
+      'In Graph, inspect Logits at step 0. Compare gradients under cross-entropy and squared probability error. Use accuracy to compare the two objectives.',
+    config: setup({ dataset: 'Moons', loss: 'MSE', scale: 3, ...sgd, lr: 0.2 }),
+    axes: { scale: [1, 3, 5], loss: ['Cross-entropy', 'MSE'], seed },
+    score: 'Accuracy',
+    tensor: 'Logits',
+  },
+  {
+    title: 'Weight decay',
+    topic: 'Generalization',
+    question: 'What does shrinking weights do to the learned boundary on a noisy dataset?',
+    watch:
+      'Compare parameter norm and validation loss at the same learning rate. Inspect the boundary near points where the two classes overlap.',
+    config: setup({ dataset: 'Circles', size: 96, noise: 0.25, decay: 0.1, lr: 0.02, steps: 240 }),
+    axes: { decay: [0, 0.01, 0.1, 0.5], lr: [0.005, 0.02], seed },
+    score: 'Validation loss',
+  },
+  {
+    title: 'Lost updates in BF16',
+    topic: 'Precision',
+    question: 'How often is an SGD update too small to change a stored weight?',
+    watch:
+      'Watch Stalled updates, then inspect W1. Compare direct rounding with stochastic rounding and an FP32 master copy using matched seeds.',
+    config: setup({ ...sgd, precision: 'BF16', lr: 0.001, backend: 'WASM' }),
+    axes: {
+      lr: [0.001, 0.01, 0.1],
+      precision: ['FP32', 'BF16', 'BF16 stochastic', 'BF16 + master'],
+      seed,
+    },
+    score: 'Stalled updates',
+    tensor: 'W1',
+  },
+  {
+    title: 'Two FP8 formats',
+    topic: 'Precision',
+    question: 'How do exponent and mantissa bits affect training with an FP32 master copy?',
+    watch:
+      'Compare stored and master weights in Graph. Look at validation loss alongside the fraction of unchanged weights. Arithmetic stays in FP32.',
+    config: setup({ precision: 'FP8 E4M3 + master', dataset: 'Circles', lr: 0.01, backend: 'WASM' }),
+    axes: {
+      lr: [0.001, 0.01],
+      precision: ['FP32', 'FP16 + master', 'FP8 E4M3 + master', 'FP8 E5M2 + master'],
+      seed,
+    },
+    score: 'Validation loss',
+    tensor: 'W1',
+  },
+  {
+    title: 'Rounding the backward pass',
+    topic: 'Precision',
+    question: 'What happens if only the backward signals are rounded?',
+    watch:
+      'Keep weights and activations in FP32. In Graph, compare zeros in W1 gradients as the adjoint format changes. Open the FP32 trial as a reference.',
+    config: setup({ gradFormat: 'FP8 E4M3', depth: 4, backend: 'WASM' }),
+    axes: { depth: [2, 4], gradFormat: ['FP32', 'BF16', 'FP8 E4M3', 'FP8 E5M2'], seed },
+    score: 'Gradient norm',
+    chart: 'By layer',
+    tensor: 'W1',
+  },
+]
+
+const byConfig = new Map(experiments.map((e) => [JSON.stringify(e.config), e]))
+export function presetFor(config: Config) {
+  return byConfig.get(JSON.stringify(config))
+}

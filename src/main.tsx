@@ -23,6 +23,7 @@ import { type Config, base, checked, limits } from './config'
 import { ContinueTraining } from './continue'
 import { Controls, Fork } from './controls'
 import { type State } from './engine'
+import { type Experiment, presetFor } from './experiments'
 import { compact, elapsed } from './format'
 import { compile, validate } from './graph'
 import { Inspector } from './inspector'
@@ -47,6 +48,7 @@ import { Modal, Primary } from './ui'
 import './style.css'
 
 const RunSetup = lazy(() => import('./setup'))
+const ExperimentLibrary = lazy(() => import('./ExperimentLibrary'))
 const Dock = lazy(async () => ({ default: (await import('./setup')).Dock }))
 
 function initial() {
@@ -71,7 +73,7 @@ function App() {
     dock(value)
     setModal('')
   }
-  const [compactPanels, setCompactPanels] = useFlag('webrun-density', 'compact', 'standard')
+  const [compactPanels, setCompactPanels] = useFlag('webrun-density', 'compact', 'standard', true)
   function toggleDensity() {
     setCompactPanels(!compactPanels)
   }
@@ -81,6 +83,8 @@ function App() {
     [active, setActive] = useState(0),
     [compare, setCompare] = useState(-1)
   const [sweep, setSweep] = useState<Run[]>([])
+  const [design, setDesign] = useState<{ version: number; initial?: Experiment }>({ version: 0 })
+  const draftPreset = useMemo(() => presetFor(c), [c])
   const [step, seek] = useState<number | null>(null),
     [playing, play] = useState(false),
     [node, setNode] = useState(0)
@@ -162,7 +166,8 @@ function App() {
     setActive(r.id)
     setC(r.c)
     setCompare(-1)
-    setNode(0)
+    const target = presetFor(r.c)?.tensor
+    setNode(target ? (compile(r.c).nodes.find((n) => n.name === target)?.id ?? 0) : 0)
     seek(null)
     clearView()
     changeTab('Playground')
@@ -181,6 +186,25 @@ function App() {
     } catch (e) {
       setError((e as Error).message)
     }
+  }
+  function browsePresets() {
+    setMobile(false)
+    setMobileConfig(false)
+    play(false)
+    setModal('presets')
+  }
+  function loadPreset(config: Config) {
+    setC(config)
+    changeTab('Playground')
+    const narrow = window.matchMedia('(max-width: 1010px)').matches
+    setMobileConfig(narrow)
+    setModal(pinned && !narrow ? 'settings' : '')
+    if (!narrow && !pinned) say('Preset loaded. Run training to apply these settings.')
+  }
+  function previewSweep(initial: Experiment) {
+    setDesign((previous) => ({ version: previous.version + 1, initial }))
+    changeTab('Sweeps')
+    setModal('')
   }
   function trainMore(config: Config) {
     if (busy || !run) return
@@ -323,6 +347,7 @@ function App() {
         sweeping={job === 'sweep'}
         hasGPU={hasGPU}
         run={run}
+        presets={browsePresets}
         setup={() => {
           setTrial(undefined)
           setMobile(false)
@@ -347,6 +372,8 @@ function App() {
               )}
               <Controls
                 c={c}
+                preset={draftPreset}
+                browse={browsePresets}
                 change={setC}
                 open={setModal}
                 primary={primary}
@@ -498,6 +525,8 @@ function App() {
         )}
         <div style={{ display: tab === 'Sweeps' ? 'contents' : 'none' }}>
           <Sweeps
+            key={design.version}
+            initial={design.initial}
             visible={tab === 'Sweeps'}
             savedCount={savedCount}
             restore={restoreSweep}
@@ -559,6 +588,24 @@ function App() {
           </main>
         )}
       </div>
+      {modal === 'presets' && (
+        <Suspense
+          fallback={
+            <Modal name="Experiment presets" close={() => setModal('')}>
+              <p className="dialog-body">Loading presets…</p>
+            </Modal>
+          }
+        >
+          <ExperimentLibrary
+            initial={tab === 'Sweeps' ? design.initial : draftPreset}
+            close={() => setModal('')}
+            busy={busy}
+            run={launch}
+            load={loadPreset}
+            sweep={previewSweep}
+          />
+        </Suspense>
+      )}
       {modal === 'setup' && (
         <Suspense
           fallback={

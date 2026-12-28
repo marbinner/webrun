@@ -14,6 +14,33 @@ try {
   const { planSweep, estimateSweep, summarize } = await load('sweep')
   const { makeRun, extendRun, appendProgress, restartRun, forkRun, configAt, phases } = await load('run')
   const { csv } = await load('export')
+  const { experiments, presetFor } = await load('experiments')
+  const { scores, axesText, parsed } = await load('sweep')
+  const titles = new Set()
+  let trials = 0
+  for (const e of experiments) {
+    assert.ok(!titles.has(e.title), e.title)
+    titles.add(e.title)
+    const g = validate(e.config)
+    if (e.tensor)
+      assert.ok(
+        g.nodes.find((n) => n.name === e.tensor),
+        e.title,
+      )
+    if (e.chart === 'By layer') assert.ok(g.layers <= 8)
+    if (e.chart === 'With 2/η') {
+      assert.equal(e.config.batch, e.config.size)
+      assert.equal(e.config.optimizer, 'SGD')
+      assert.equal(e.config.momentum, 0)
+    }
+    assert.ok(scores.includes(e.score))
+    assert.ok(Object.values(e.axes).filter((axis) => axis.length > 1).length >= 2)
+    const rows = expand(e.config, parsed(axesText(e.axes)))
+    assert.equal(rows.filter((c) => presetFor(c) === e).length, 1, e.title)
+    assert.ok(estimateSweep(rows).keep, e.title)
+    trials += rows.length
+  }
+  console.log(experiments.length, 'presets and', trials, 'sweep configurations validated')
 
   // A resumed study should dispatch exactly the missing pilot runs first.
   const matrix = expand(study, full)

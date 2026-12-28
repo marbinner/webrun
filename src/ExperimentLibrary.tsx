@@ -1,0 +1,226 @@
+import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, ChevronRight, Grid2x2, Play, Search } from 'lucide-react'
+import { names } from './app/RunList'
+import { type Config, type Field, registry } from './config'
+import { data } from './data'
+import { experiments, type Experiment } from './experiments'
+import { mint, purple } from './plots'
+import { Modal } from './ui'
+
+const topics = [...new Set(experiments.map((e) => e.topic))]
+const searchable = experiments.map((e) => ({
+  experiment: e,
+  text: [
+    e.title,
+    e.topic,
+    e.question,
+    e.watch,
+    e.config.model,
+    names[e.config.dataset],
+    e.config.dataset,
+    e.config.activation,
+    e.config.precision,
+    e.config.optimizer,
+    e.score,
+    e.config.loss,
+    e.config.init,
+    ...Object.values(e.axes).flat(),
+  ]
+    .join(' ')
+    .toLowerCase(),
+}))
+
+function TrainingPoints({ c }: { c: Config }) {
+  return (
+    <svg
+      className="preset-points"
+      viewBox="-2.3 -2.3 4.6 4.6"
+      role="img"
+      aria-label={names[c.dataset] + ' training samples'}
+    >
+      {data(c).map(([x, y, v], i) => (
+        <circle key={i} cx={x} cy={-y} r={0.065} fill={v ? mint : purple} opacity={0.87} />
+      ))}
+    </svg>
+  )
+}
+
+type Actions = {
+  busy: boolean
+  load: (config: Config) => void
+  run: (config: Config) => void
+  sweep: (e: Experiment) => void
+}
+
+function Preview({
+  experiment: e,
+  busy,
+  load,
+  run,
+  sweep,
+  back,
+}: Actions & { experiment: Experiment; back: () => void }) {
+  const c = e.config
+  const count = Object.values(e.axes).reduce((n, axis) => n * axis.length, 1)
+  return (
+    <div className="preset-preview">
+      <div className="preset-description">
+        <button className="link preset-back" onClick={back}>
+          <ArrowLeft /> All presets
+        </button>
+        <div className="preset-intro">
+          <div>
+            <small>{e.topic}</small>
+            <h2>{e.title}</h2>
+            <p>{e.question}</p>
+          </div>
+          <TrainingPoints c={c} />
+        </div>
+        <dl className="preset-config">
+          <dt>Data</dt>
+          <dd>
+            {names[c.dataset]} · {c.size} samples · noise {c.noise}
+          </dd>
+          <dt>Network</dt>
+          <dd>
+            {c.model === 'Custom'
+              ? 'Custom'
+              : [c.model, c.depth + ' × ' + c.width, c.activation].join(' · ')}{' '}
+            · {c.loss}
+          </dd>
+          <dt>Initialization</dt>
+          <dd>
+            {c.init} · scale {c.scale}
+          </dd>
+          <dt>Optimizer</dt>
+          <dd>
+            {c.optimizer} · η {c.lr}
+            {c.optimizer === 'SGD' && ' · momentum ' + c.momentum}
+            {c.decay > 0 && ' · decay ' + c.decay}
+            {c.schedule !== 'Constant' && ' · ' + c.schedule}
+          </dd>
+          <dt>Training</dt>
+          <dd>
+            {c.steps} steps · batch {c.batch} · seed {c.seed}
+          </dd>
+          <dt>Precision</dt>
+          <dd>
+            {c.precision}
+            {c.gradFormat !== 'FP32' && ' · ' + c.gradFormat + ' adjoints'} · {c.backend}
+          </dd>
+          <dt>Hessian</dt>
+          <dd>
+            Every {c.probe} steps · {c.probeSize || c.size} samples
+          </dd>
+        </dl>
+        {c.model === 'Custom' && <pre>{c.graph}</pre>}
+        <h3>What to watch</h3>
+        <p>{e.watch}</p>
+        <div className="preset-sweep">
+          <h3>
+            <Grid2x2 /> Matched sweep <small>{count} trials</small>
+            <button className="link" disabled={busy} onClick={() => sweep(e)}>
+              Preview sweep <ArrowRight />
+            </button>
+          </h3>
+          <dl>
+            {Object.entries(e.axes).map(([k, values]) => (
+              <div key={k}>
+                <dt>{registry[k as Field].title}</dt>
+                <dd>{values.join(' · ')}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </div>
+      <div className="dialog-footer">
+        {busy && <span className="dim">Training in progress</span>}
+        <button onClick={() => load(c)}>Load settings</button>
+        <button className="primary" onClick={() => run(c)} disabled={busy}>
+          <Play /> Run preset
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export default function ExperimentLibrary({
+  initial,
+  close,
+  ...actions
+}: Actions & {
+  initial?: Experiment
+  close: () => void
+}) {
+  const [query, search] = useState('')
+  const [choice, choose] = useState(initial ?? experiments[0])
+  const [detail, showDetail] = useState(false)
+  const terms = query.trim().toLowerCase().split(/\s+/)
+  const matches = searchable
+    .filter((item) => terms.every((word) => item.text.includes(word)))
+    .map((item) => item.experiment)
+  const selected = matches.includes(choice) ? choice : matches[0]
+  const list = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    list.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
+  }, [selected, detail])
+  return (
+    <Modal name="Experiment presets" wide close={close}>
+      <div className={'preset-library' + (selected && detail ? ' viewing' : '')}>
+        <div className="preset-index">
+          <label className="preset-search">
+            <Search />
+            <input
+              type="search"
+              aria-label="Search presets"
+              placeholder="Search presets"
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+          </label>
+          <div className="preset-list" ref={list}>
+            {!matches.length && (
+              <p>
+                No presets match.{' '}
+                <button className="link" onClick={() => search('')}>
+                  Clear search
+                </button>
+              </p>
+            )}
+            {topics.map((topic) => {
+              const group = matches.filter((e) => e.topic === topic)
+              return (
+                group.length > 0 && (
+                  <div key={topic}>
+                    <h3>{topic}</h3>
+                    {group.map((e) => (
+                      <button
+                        key={e.title}
+                        aria-pressed={e === selected}
+                        onClick={() => {
+                          choose(e)
+                          showDetail(true)
+                        }}
+                      >
+                        {e.title}
+                        <ChevronRight />
+                      </button>
+                    ))}
+                  </div>
+                )
+              )
+            })}
+          </div>
+        </div>
+        {selected && (
+          <Preview
+            key={selected.title}
+            {...actions}
+            experiment={selected}
+            back={() => showDetail(false)}
+          />
+        )}
+      </div>
+    </Modal>
+  )
+}

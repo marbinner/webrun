@@ -13,6 +13,7 @@ import {
   checked,
 } from './config'
 import { download, summaryCSV } from './export'
+import type { Experiment } from './experiments'
 import { fmt, compact, bytes } from './format'
 import { validate } from './graph'
 import { Pick, Hint, Plot, getSeries, palette } from './plots'
@@ -69,6 +70,7 @@ function TraceComparison({ runs }: { runs: Run[] }) {
 }
 function Results({
   group,
+  experiment,
   active,
   inspect,
   setup,
@@ -76,16 +78,18 @@ function Results({
   rev,
 }: {
   group: Run[]
+  experiment?: Experiment
   active: number[]
   inspect: (r: Run) => void
   setup: (r: Run) => void
   busy: boolean
   rev: number
 }) {
-  const [metric, setMetric] = useState(scores[0]),
-    [h, setH] = useState<Field>('lr'),
-    [v, setV] = useState<Field>(() =>
-      new Set(group.map((r) => r.c.precision)).size > 2 ? 'precision' : 'width',
+  const [xAxis, yAxis] = Object.keys(experiment?.axes ?? {}) as Field[]
+  const [metric, setMetric] = useState<string>(experiment?.score ?? scores[0]),
+    [h, setH] = useState<Field>(xAxis ?? 'lr'),
+    [v, setV] = useState<Field>(
+      () => yAxis ?? (new Set(group.map((r) => r.c.precision)).size > 2 ? 'precision' : 'width'),
     )
   const [filters, setFilters] = useState<Record<string, string>>({}),
     [selected, setCell] = useState(''),
@@ -364,6 +368,7 @@ function Results({
 }
 interface Props {
   visible: boolean
+  initial?: Experiment
   savedCount: number
   restore: () => void
   draft: Config
@@ -381,10 +386,11 @@ interface Props {
 }
 export function Sweeps({
   visible,
+  initial,
   savedCount,
   restore,
   draft,
-  group,
+  group: previous,
   running,
   busy,
   paused,
@@ -396,14 +402,20 @@ export function Sweeps({
   cancel,
   rev,
 }: Props) {
-  const [preset, setPreset] = useState('Quick'),
-    [custom, setCustom] = useState(axesText(mini)),
+  const [preset, setPreset] = useState(initial?.title ?? 'Quick'),
+    [custom, setCustom] = useState(() => axesText(initial?.axes ?? mini)),
     [reuse, setReuse] = useState(true),
-    [ref, setRef] = useState(study),
+    [ref, setRef] = useState(initial?.config ?? study),
     [json, setJson] = useState(''),
     [showCode, toggle] = useState(false),
     [err, error] = useState('')
 
+  // Opening a preset only changes the draft. Keep the last results available
+  // for inspection and reuse until the user explicitly starts another sweep.
+  const [preview, setPreview] = useState(!!initial)
+  const [submitted, setSubmitted] = useState<Experiment>()
+  const experiment = initial?.title === preset ? initial : undefined
+  const group = preview ? [] : previous
   const inputs = useMemo(() => {
     try {
       const axes = parsed(custom)
@@ -415,11 +427,12 @@ export function Sweeps({
     }
   }, [custom, ref])
   const current = useMemo(
-    () => (group.length ? group : inputs.rows.map((c, i) => makeRun(i + 1, c))),
-    [group, inputs],
+    () => (!preview && previous.length ? previous : inputs.rows.map((c, i) => makeRun(i + 1, c))),
+    [previous, preview, inputs],
   )
   if (!visible) return null
   function applyPreset(name: string) {
+    if (!busy) setPreview(true)
     setPreset(name)
     if (name === 'Custom') {
       setRef(draft)
@@ -443,6 +456,8 @@ export function Sweeps({
   const total = current.length
   function begin() {
     if (inputs.rows.length) {
+      setSubmitted(experiment)
+      setPreview(false)
       start(inputs.rows, reuse, inputs.keep)
     }
   }
@@ -455,6 +470,7 @@ export function Sweeps({
       if (!list.length) throw Error('No runs')
       setCustom(axesText(axes))
       setRef(config)
+      if (!busy) setPreview(true)
       setPreset('Custom')
       toggle(false)
     } catch (e) {
@@ -482,8 +498,20 @@ export function Sweeps({
         </div>
         <div className="config-scroll">
           <section>
-            {savedCount > 0 && !group.length && (
-              <button className="secondary" disabled={busy} onClick={restore}>
+            {previous.length > 0 && !busy && (
+              <button className="link" onClick={() => setPreview(!preview)}>
+                {preview ? 'Show last sweep' : 'Preview current design'} <ArrowRight />
+              </button>
+            )}
+            {savedCount > 0 && !previous.length && (
+              <button
+                className="secondary"
+                disabled={busy}
+                onClick={() => {
+                  setPreview(false)
+                  restore()
+                }}
+              >
                 <Save /> Restore {savedCount} saved runs
               </button>
             )}
@@ -494,23 +522,28 @@ export function Sweeps({
                 </button>
               ))}
             </div>
+            {experiment && <h3 className="study-name">{experiment.title}</h3>}
             <p>
-              {preset === 'Precision'
-                ? 'Matched WASM runs isolate the effect of BF16, stochastic rounding and FP32 master weights for BF16 and FP8.'
-                : preset === 'Quick'
-                  ? 'A short learning-rate sweep on two moons.'
-                  : preset === 'Pilot'
-                    ? 'Endpoints of the full study across all three datasets.'
-                    : preset === 'Full'
-                      ? 'Matched FP32 and BF16 study. Can take hours with full curvature probes.'
-                      : 'Axis values override the base settings shown here.'}
+              {experiment
+                ? experiment.question
+                : preset === 'Precision'
+                  ? 'Matched WASM runs isolate the effect of BF16, stochastic rounding and FP32 master weights for BF16 and FP8.'
+                  : preset === 'Quick'
+                    ? 'A short learning-rate sweep on two moons.'
+                    : preset === 'Pilot'
+                      ? 'Endpoints of the full study across all three datasets.'
+                      : preset === 'Full'
+                        ? 'Matched FP32 and BF16 study. Can take hours with full curvature probes.'
+                        : 'Axis values override the base settings shown here.'}
             </p>
-            <button
-              className={'secondary study-profile ' + (preset === 'Precision' ? 'highlight' : '')}
-              onClick={() => applyPreset('Precision')}
-            >
-              Compare precision · 40 trials
-            </button>
+            {!experiment && (
+              <button
+                className={'secondary study-profile ' + (preset === 'Precision' ? 'highlight' : '')}
+                onClick={() => applyPreset('Precision')}
+              >
+                Compare precision · 40 trials
+              </button>
+            )}
             <div className="summary-line">
               {ref.backend} · {ref.model} · {ref.optimizer} · {ref.steps} steps · {ref.batch} batch
             </div>
@@ -583,7 +616,9 @@ export function Sweeps({
               <input
                 type="checkbox"
                 checked={ref.probe > 0}
-                onChange={() => setRef({ ...ref, probe: ref.probe ? 0 : 50 })}
+                onChange={() =>
+                  setRef({ ...ref, probe: ref.probe ? 0 : (experiment?.config.probe ?? 50) })
+                }
               />
               Estimate curvature
             </label>
@@ -645,6 +680,7 @@ export function Sweeps({
             <Results
               key={(group.length ? 'loaded' : 'preview') + total + Object.keys(custom).join()}
               group={current}
+              experiment={group.length ? submitted : experiment}
               active={active}
               inspect={inspect}
               setup={setup}

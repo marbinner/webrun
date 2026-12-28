@@ -11,6 +11,7 @@ try {
   const { ops, Op } = await server.ssrLoadModule('/src/abi.ts')
   const { compile } = await server.ssrLoadModule('/src/graph.ts')
   const { Machine } = await server.ssrLoadModule('/src/engine.ts')
+  const { experiments } = await server.ssrLoadModule('/src/experiments.ts')
   const { measurement, parseMetric, spacing, spectrum } =
     await server.ssrLoadModule('/src/observables.ts')
   const module = new WebAssembly.Module(readFileSync('public/engine.wasm'))
@@ -31,6 +32,26 @@ try {
   for (const activation of acts)
     assert.equal(ops[compile({ ...base, activation }).nodes[6].op], activation)
   assert.equal(expand(base, roundingStudy).length, 40)
+  for (const e of experiments) {
+    const trials = process.env.WEBRUN_PRESETS ? expand(e.config, e.axes) : [e.config]
+    for (const c of trials) {
+      const engine = make(c)
+      let stalled = 0
+      for (let t = 0; t <= c.steps; t++) {
+        const row = engine.row(t, stalled)
+        assert.ok(Number.isFinite(row.grad + row.loss + row.weight), e.title)
+        if (t % c.probe === 0 || t % c.valid === 0 || t === c.steps) await engine.extra(row)
+        if (t === c.steps) {
+          assert.ok(Number.isFinite(row.acc + row.val + row.stalled), e.title)
+          if (c.probe) assert.ok(Number.isFinite(row.lambda), e.title)
+        } else stalled = engine.update(t)
+      }
+    }
+  }
+  console.log(
+    'WASM training passed for all experiment presets' +
+      (process.env.WEBRUN_PRESETS ? ' and sweeps' : ''),
+  )
   const analytic = spectrum(new Float64Array([3, 4, 0, 0, 0, 2]), 3)
   near(analytic[0], 5)
   near(analytic[1], 2)

@@ -10,6 +10,7 @@ import {
   Sigma,
   Share2,
   Download,
+  Library,
 } from 'lucide-react'
 import { csv, download } from '../export'
 import { type Run } from '../run'
@@ -34,6 +35,7 @@ type Props = {
   hasGPU: boolean
   run?: Run
   setup: () => void
+  presets: () => void
   precision: () => void
   share: () => void
 }
@@ -47,6 +49,7 @@ export function Header({
   hasGPU,
   run,
   setup,
+  presets,
   precision,
   share,
 }: Props) {
@@ -78,6 +81,15 @@ export function Header({
         <ChevronDown />
       </button>
       <div className="spacer" />
+      <button
+        className="setup-trigger preset-trigger"
+        title="Experiment presets"
+        aria-label="Presets"
+        onClick={presets}
+      >
+        <Library />
+        <span>Presets</span>
+      </button>
       <button className="setup-trigger" title="Run setup" aria-label="Run setup" onClick={setup}>
         <Sigma />
         <span>Run setup</span>

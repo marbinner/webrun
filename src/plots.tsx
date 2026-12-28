@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react'
 import { Maximize2, Minimize2, Info, ChevronDown, Check, SlidersHorizontal } from 'lucide-react'
-import { PanelControls, useTile } from './board'
+import { PanelControls, PanelSize, useTile } from './board'
 import { type Config } from './config'
 import { data } from './data'
 import { type Row, type Surface } from './engine'
@@ -77,6 +77,7 @@ export function Panel({
         {info && !tile?.closed && <Hint text={info} />}
         <div className="spacer" />
         {!tile?.closed && action}
+        {!big && tile && <PanelSize title={title} />}
         <button
           className="icon"
           title={big ? 'Restore' : 'Expand ' + title}
@@ -282,7 +283,7 @@ export function Pick({
   label,
 }: {
   value: string
-  options: string[]
+  options: readonly string[]
   set: (x: string) => void
   label: string
 }) {

@@ -6,7 +6,8 @@ Start with the [local setup](../README.md#develop-locally). The browser runs the
 
 | Change | Start here | What to check |
 | --- | --- | --- |
-| Experiment option or preset | [config.ts](../src/config.ts) | Defaults, registry constraints, imported configurations and expanded sweep axes |
+| Experiment option | [config.ts](../src/config.ts) | Defaults, registry constraints, imported configurations and expanded sweep axes |
+| Guided preset | [experiments.ts](../src/experiments.ts) and [ExperimentLibrary.tsx](../src/ExperimentLibrary.tsx) | Include the starting configuration in the sweep. The first two axes set the heatmap orientation. Verify the suggested chart, tensor and score. |
 | Dataset or batch sampling | [data.ts](../src/data.ts) | Reproducible data, validation split and batch IDs at any step |
 | Architecture or objective | [graph.ts](../src/graph.ts) | Tensor shapes, parameter offsets, memory estimates and [equations](../src/setup.tsx) |
 | Tensor operation or precision | [abi.ts](../src/abi.ts), [Rust graph](../engine/src/graph.rs) and [engine.ts](../src/engine.ts) | Forward pass, adjoints, Hessian-vector products and checkpoint round trips |
@@ -14,7 +15,7 @@ Start with the [local setup](../README.md#develop-locally). The browser runs the
 | Sweep policy | [sweep.ts](../src/sweep.ts) and [execution.ts](../src/execution.ts) | Trial IDs, reuse, memory estimates and tasks that may share one dispatch |
 | History and recovery | [run.ts](../src/run.ts), [storage.ts](../src/storage.ts) and [export.ts](../src/export.ts) | Forks, phase boundaries, saved checkpoints and exported measurements |
 | Observable | [observables.ts](../src/observables.ts), [trace.ts](../src/trace.ts) and [metrics.tsx](../src/metrics.tsx) | Formula validation, replay and whether recording changes training |
-| Monitoring panel | [Dashboard.tsx](../src/app/Dashboard.tsx), [plots.tsx](../src/plots.tsx) and [board.tsx](../src/board.tsx) | Stable panel IDs, saved order, collapse, compact and phone layouts |
+| Monitoring panel | [Dashboard.tsx](../src/app/Dashboard.tsx), [plots.tsx](../src/plots.tsx) and [board.tsx](../src/board.tsx) | Stable panel IDs, saved order, spans, collapse, compact and phone layouts |
 
 ## Follow a run
 
@@ -40,6 +41,11 @@ Start with the [local setup](../README.md#develop-locally). The browser runs the
 - Charts cache complete paths separately from the focus marker. Append rows in order and replace the rows array when changing existing points. The dashboard uses both identity and length to detect new data.
 
 ## Checks
+
+The domain suite validates each preset and expands its comparison through
+the sweep editor's text format. The engine tests train every starting configuration.
+Run `WEBRUN_PRESETS=1 node tests/engine.mjs` after building WASM to train all
+327 sweep trials with their configured validation and Hessian probes.
 
 Run `npm run check` for formatting, TypeScript and Rust lint checks. Run `node tests/domain.mjs` for sweep planning and run history without a browser. Run `npm test` for the production build, numerical references and browser checks. The [extended checks](../README.md#verify-and-publish) exercise a real GPU and the full sweep matrix.
 

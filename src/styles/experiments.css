@@ -1,0 +1,240 @@
+.preset-trigger {
+  color: #ddd9e9;
+}
+.preset-name {
+  min-width: 0;
+  color: var(--accent);
+  font-size: 14px;
+  gap: 4px;
+}
+.preset-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.study-name {
+  color: var(--accent);
+  margin-bottom: -6px;
+}
+dialog.wide:has(.preset-library) {
+  width: min(880px, 94vw);
+}
+.preset-library {
+  display: grid;
+  grid-template-columns: 31% minmax(0, 1fr);
+  height: min(650px, 88dvh - 68px);
+  min-height: 0;
+}
+.preset-index,
+.preset-preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.preset-index {
+  background: var(--sidebar);
+  border-right: 1px solid var(--border);
+}
+.preset-search {
+  position: relative;
+  margin: 16px 14px 6px;
+}
+.preset-search svg {
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  left: 10px;
+  top: 10px;
+  color: var(--muted);
+}
+.preset-library input[type='search'] {
+  padding-left: 31px;
+  font-family: var(--sans);
+}
+.preset-list {
+  overflow: auto;
+  padding: 0 9px 14px;
+  scroll-padding: 10px;
+}
+.preset-list h3 {
+  margin: 17px 11px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 550;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.preset-list p {
+  margin: 15px 10px;
+}
+.preset-list div button {
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  justify-content: space-between;
+  border-radius: 6px;
+  white-space: normal;
+  font-size: 12px;
+  color: #d5d5dd;
+}
+.preset-list svg {
+  width: 13px;
+  height: 13px;
+  opacity: 0;
+}
+.preset-list button:hover {
+  background: var(--input);
+}
+.preset-list button[aria-pressed='true'] {
+  color: #c7b3ff;
+  background: #302842;
+}
+.preset-list button[aria-pressed='true'] svg,
+.preset-list button:hover svg {
+  opacity: 1;
+}
+.preset-description {
+  padding: 23px 26px;
+  overflow: auto;
+  flex: 1;
+}
+.preset-intro {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.preset-points {
+  width: 99px;
+  flex: none;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.preset-intro small,
+.preset-library .link {
+  color: var(--accent);
+  font-weight: 500;
+  font-size: 12px;
+}
+.preset-intro h2 {
+  margin: 4px 0 6px;
+  font-size: 21px;
+  line-height: 1.25;
+}
+.preset-description p {
+  color: #c5c5d0;
+  line-height: 1.6;
+}
+.preset-description dl {
+  display: grid;
+  grid-template-columns: minmax(90px, auto) 1fr;
+  margin: 12px 0;
+  gap: 6px 14px;
+  font-size: 12px;
+}
+.preset-description .preset-config {
+  padding-block: 15px;
+  margin: 18px 0;
+  border-block: 1px solid var(--border);
+}
+.preset-description pre {
+  font: 11px/1.6 var(--mono);
+  overflow: auto;
+}
+.preset-description dt {
+  color: var(--muted);
+}
+.preset-description dd {
+  margin: 0;
+}
+.preset-description h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 13px;
+}
+.preset-sweep {
+  background: var(--input);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 13px 16px;
+  margin-top: 17px;
+}
+.preset-sweep h3 svg {
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+}
+.preset-sweep h3 small {
+  color: var(--green);
+  font-weight: 500;
+}
+.preset-sweep h3 {
+  flex-wrap: wrap;
+}
+.preset-sweep .link {
+  margin-left: auto;
+}
+.preset-sweep dl {
+  margin-bottom: 0;
+}
+.preset-sweep dl > div {
+  display: contents;
+}
+.preset-back {
+  display: none;
+}
+@media (max-width: 1300px) and (min-width: 1061px), (min-width: 500px) and (max-width: 850px) {
+  .preset-trigger span {
+    display: inline;
+  }
+}
+@media (max-width: 700px) {
+  .preset-library {
+    grid-template-columns: 1fr;
+  }
+  .preset-library:not(.viewing) .preset-preview,
+  .preset-library.viewing .preset-index {
+    display: none;
+  }
+  .preset-index {
+    border: none;
+  }
+  .preset-list div button {
+    font-size: 13px;
+    padding-block: 12px;
+  }
+  .preset-list svg {
+    opacity: 1;
+  }
+  .preset-description {
+    padding: 15px;
+  }
+  .preset-description dl {
+    grid-template-columns: minmax(70px, auto) 1fr;
+    gap: 7px 10px;
+  }
+  .preset-intro {
+    gap: 10px;
+  }
+  .preset-points {
+    width: 72px;
+  }
+  .preset-back {
+    display: inline-flex;
+    margin-bottom: 14px;
+  }
+}
+@media (max-width: 390px) {
+  .topbar .preset-trigger {
+    padding-inline: 3px;
+  }
+  .preset-preview .dialog-footer {
+    gap: 6px;
+    padding: 12px;
+  }
+  .preset-preview .primary {
+    padding-inline: 10px;
+  }
+}

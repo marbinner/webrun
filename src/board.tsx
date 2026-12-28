@@ -1,23 +1,123 @@
 import {
   createContext,
   useContext,
+  useId,
   useLayoutEffect,
   useRef,
+  useState,
+  type CSSProperties,
   type ReactNode,
   type PointerEvent,
 } from 'react'
-import { ChevronDown, ChevronRight, GripVertical } from 'lucide-react'
+import { ChevronDown, ChevronRight, Grid2x2, GripVertical } from 'lucide-react'
 import { usePreference } from './preferences'
 
-type Layout = { order: string[]; closed: string[] }
+type Size = [columns: number, rows: number]
+type Layout = { order: string[]; closed: string[]; sizes: Record<string, Size> }
+const unit: Size = [1, 1]
+const maxColumns = 4,
+  maxRows = 3
+function validSize(size: unknown): size is Size {
+  return (
+    Array.isArray(size) &&
+    size.length === 2 &&
+    size.every((v, index) => Number.isInteger(v) && v >= 1 && v <= (index ? maxRows : maxColumns))
+  )
+}
 type Item = { id: string; content: ReactNode }
 const Tile = createContext<{
   closed: boolean
+  size: Size
+  resize: (size: Size) => void
   toggle: () => void
   move: (offset: number) => void
   start: (e: PointerEvent<HTMLButtonElement>, title: string) => void
 } | null>(null)
 export const useTile = () => useContext(Tile)
+
+export function PanelSize({ title }: { title: string }) {
+  const tile = useTile()
+  const id = useId()
+  const popup = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  const [hover, highlight] = useState<Size>()
+  const [columns, setColumns] = useState(1)
+  if (!tile || tile.closed) return null
+  const [w, h] = hover ?? tile.size
+  const resized = tile.size[0] !== 1 || tile.size[1] !== 1
+  return (
+    <>
+      <button
+        className={'icon panel-size' + (resized ? ' sized' : '')}
+        aria-label={'Resize ' + title}
+        title={'Resize ' + title + ' · ' + tile.size.join(' × ')}
+        popoverTarget={id}
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect()
+          const el = popup.current!
+          setColumns(Number(getComputedStyle(e.currentTarget).getPropertyValue('--columns')) || 1)
+          el.style.left = Math.max(8, Math.min(innerWidth - 204, rect.right - 196)) + 'px'
+          el.style.top =
+            Math.max(8, rect.bottom + 180 > innerHeight ? rect.top - 180 : rect.bottom + 5) + 'px'
+        }}
+      >
+        <Grid2x2 />
+      </button>
+      <div
+        id={id}
+        popover="auto"
+        ref={popup}
+        className="size-picker"
+        role="group"
+        aria-label={'Size of ' + title}
+        onToggle={(e) => {
+          setOpen(e.newState === 'open')
+          highlight(undefined)
+        }}
+      >
+        {open && (
+          <>
+            <div>
+              Panel size{' '}
+              <strong>
+                {w} × {h}
+              </strong>
+            </div>
+            <div
+              className="size-grid"
+              style={{ gridTemplateColumns: 'repeat(' + maxColumns + ', 1fr)' }}
+              onPointerLeave={() => highlight(undefined)}
+            >
+              {Array.from({ length: maxRows * maxColumns }, (_, i) => {
+                const x = (i % maxColumns) + 1,
+                  y = Math.floor(i / maxColumns) + 1
+                return (
+                  <button
+                    key={i}
+                    aria-label={x + ' × ' + y}
+                    aria-pressed={tile.size[0] === x && tile.size[1] === y}
+                    className={x <= w && y <= h ? 'lit' : ''}
+                    onPointerEnter={() => highlight([x, y])}
+                    onFocus={() => highlight([x, y])}
+                    onClick={() => {
+                      popup.current?.hidePopover()
+                      tile.resize([x, y])
+                    }}
+                  />
+                )
+              })}
+            </div>
+            <small>
+              {w > columns
+                ? 'Fits ' + columns + (columns === 1 ? ' column' : ' columns') + ' here'
+                : 'Columns × rows'}
+            </small>
+          </>
+        )}
+      </div>
+    </>
+  )
+}
 export function PanelControls({ title }: { title: string }) {
   const tile = useTile()
   if (!tile) return null
@@ -52,12 +152,16 @@ export function PanelControls({ title }: { title: string }) {
     </>
   )
 }
-const empty: Layout = { order: [], closed: [] }
+const empty: Layout = { order: [], closed: [], sizes: {} }
 export function Board({ items, name }: { items: Item[]; name: string }) {
   const key = 'webrun-layout-' + name
   const [layout, update] = usePreference<Layout>(key, empty, (raw) => {
     const value = JSON.parse(raw)
-    return Array.isArray(value?.order) && Array.isArray(value?.closed) ? value : empty
+    if (!Array.isArray(value?.order) || !Array.isArray(value.closed)) return empty
+    const sizes = Object.fromEntries(
+      Object.entries(value.sizes ?? {}).filter(([, size]) => validSize(size)),
+    ) as Record<string, Size>
+    return { order: value.order, closed: value.closed, sizes }
   })
   const ids = items.map((i) => i.id)
   const order = Array.from(new Set([...layout.order.filter((i) => ids.includes(i)), ...ids]))
@@ -69,25 +173,39 @@ export function Board({ items, name }: { items: Item[]; name: string }) {
   )
   const identity = JSON.stringify(ids)
   useLayoutEffect(() => {
-    // Compact rows close the space under each collapsed panel without splitting
-    // the DOM order into columns. The same reading order works on narrow screens.
+    const root = board.current!
+    // Measure the actual content width after scrollbar and sidebar changes.
+    // Pixel rows also pack folded charts and variable-length formula captions.
     const observer = new ResizeObserver((entries) => {
-      for (const { target } of entries) {
+      for (const { target, contentRect, borderBoxSize } of entries) {
         const el = target as HTMLElement
-        el.style.gridRowEnd = 'span ' + Math.max(1, Math.ceil(el.getBoundingClientRect().height))
+        if (el === root) {
+          // A compact column needs 300px, plus the gap between columns.
+          const gap = parseFloat(getComputedStyle(root).getPropertyValue('--compact-gap'))
+          const count = Math.max(1, Math.floor((contentRect.width + gap) / (300 + gap)))
+          root.style.setProperty('--compact-columns', String(count))
+        } else {
+          const height = borderBoxSize[0]?.blockSize ?? el.getBoundingClientRect().height
+          el.style.gridRowEnd = 'span ' + Math.max(1, Math.ceil(height))
+        }
       }
     })
-    for (const el of board.current!.querySelectorAll(':scope > .board-tile')) observer.observe(el)
+    observer.observe(root)
+    for (const el of root.querySelectorAll(':scope > .board-tile'))
+      observer.observe(el, { box: 'border-box' })
     return () => observer.disconnect()
   }, [identity])
+  function reveal(index: number) {
+    requestAnimationFrame(() =>
+      board.current?.querySelectorAll('.board-tile')[index]?.scrollIntoView({ block: 'nearest' }),
+    )
+  }
   function move(source: number, target: number) {
     if (source === target || target < 0 || target >= items.length) return
     const next = order.slice()
     next.splice(target, 0, ...next.splice(source, 1))
-    update({ order: next, closed })
-    requestAnimationFrame(() =>
-      board.current?.querySelectorAll('.board-tile')[target]?.scrollIntoView({ block: 'nearest' }),
-    )
+    update({ ...layout, order: next, closed })
+    reveal(target)
   }
   function start(e: PointerEvent<HTMLButtonElement>, title: string, source: number) {
     if (e.button !== 0 || !e.isPrimary) return
@@ -138,18 +256,29 @@ export function Board({ items, name }: { items: Item[]; name: string }) {
     >
       {order.map((id, index) => {
         const hidden = closed.includes(id)
+        const size = layout.sizes[id] ?? unit
         return (
           <div
             className={'board-tile' + (hidden ? ' collapsed' : '')}
             key={id}
             data-index={index}
             data-panel={id}
+            style={{ '--tile-cols': hidden ? 1 : size[0], '--tile-rows': size[1] } as CSSProperties}
           >
             <Tile.Provider
               value={{
                 closed: hidden,
+                size,
+                resize: (next) => {
+                  update({ order, closed, sizes: { ...layout.sizes, [id]: next } })
+                  reveal(index)
+                },
                 toggle: () =>
-                  update({ order, closed: hidden ? closed.filter((k) => k !== id) : [...closed, id] }),
+                  update({
+                    ...layout,
+                    order,
+                    closed: hidden ? closed.filter((k) => k !== id) : [...closed, id],
+                  }),
                 move: (by) => move(index, index + by),
                 start: (e, title) => start(e, title, index),
               }}
@@ -160,10 +289,10 @@ export function Board({ items, name }: { items: Item[]; name: string }) {
         )
       })}
       <div className="board-tools">
-        <span>Drag a grip or focus it and use arrow keys</span>
+        <span>Drag a grip to move · Use the grid icon to resize</span>
         <div className="spacer" />
         {closed.length > 0 && (
-          <button className="link" onClick={() => update({ order, closed: [] })}>
+          <button className="link" onClick={() => update({ ...layout, order, closed: [] })}>
             Open all
           </button>
         )}

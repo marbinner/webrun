@@ -19,6 +19,9 @@ try {
   const done = () => page.locator('.runbar .status', { hasText: 'Completed' }).waitFor()
   await page.goto(server.resolvedUrls.local[0])
   await done()
+  // Use the same chart dimensions as the original pre-compact benchmark.
+  const density = page.getByRole('button', { name: 'Compact panels' })
+  if ((await density.getAttribute('aria-pressed')) === 'true') await density.click()
   await click('Experiment JSON')
   const textarea = page.locator('dialog textarea')
   const setup = {

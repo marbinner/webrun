@@ -26,10 +26,10 @@ export function usePreference<T>(
   return [value, update] as const
 }
 
-export function useFlag(key: string, on: string, off = '') {
+export function useFlag(key: string, on: string, off = '', fallback = false) {
   return usePreference(
     key,
-    false,
+    fallback,
     (raw) => raw === on,
     (value) => (value ? on : off),
   )

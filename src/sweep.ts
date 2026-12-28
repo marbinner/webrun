@@ -11,7 +11,8 @@ export const scores = [
   'Stalled updates',
   'Failure rate',
   'Paired Δ loss',
-]
+] as const
+export type Score = (typeof scores)[number]
 export const axesText = (axes: Axes) =>
   Object.fromEntries(Object.entries(axes).map(([k, v]) => [k, v.join(', ')]))
 export const parsed = (axes: Record<string, string>) =>

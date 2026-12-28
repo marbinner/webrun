@@ -1,14 +1,11 @@
 /* Keep chart sizes independent of the saved order, folds and enlarged view. */
 .compact-panels .board {
-  --gap: 9px;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  --gap: var(--compact-gap);
+  --unit-height: 184px;
 }
 .compact-panels .board .panel:not(.enlarged) {
   padding: 9px 12px;
   border-radius: 9px;
-}
-.compact-panels .board-tile:not(.collapsed) .panel:not(.enlarged) {
-  height: 184px;
 }
 .compact-panels .panel:not(.enlarged) .panel-top {
   gap: 4px;
@@ -62,12 +59,11 @@
   }
   /* Fit three rows between the run controls and the timeline. */
   .compact-panels .board {
+    --columns: var(--compact-columns, 1);
     --row-height: calc((100dvh - var(--top) - 2 * var(--bar-height)) / 3 - var(--gap) - 1px);
+    --unit-height: clamp(168px, calc(var(--row-height) - var(--caption-space, 0px)), 235px);
   }
   .compact-panels .metric-grid {
     --caption-space: 49px;
-  }
-  .compact-panels .board-tile:not(.collapsed) .panel:not(.enlarged) {
-    height: clamp(168px, calc(var(--row-height) - var(--caption-space, 0px)), 235px);
   }
 }
