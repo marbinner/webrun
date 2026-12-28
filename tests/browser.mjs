@@ -36,6 +36,33 @@ try {
   await done()
   await p.locator('.field canvas').waitFor()
   assert.equal(await p.locator('.dashboard .board-tile').count(), 10)
+  const density = p.getByRole('button', { name: 'Compact panels' })
+  const checkGrid = (expected) =>
+    p.waitForFunction((count) => {
+      const area = document.querySelector('.dashboard').getBoundingClientRect()
+      const visible = [...document.querySelectorAll('.dashboard .panel')].filter((panel) => {
+        const r = panel.getBoundingClientRect()
+        return (
+          r.top >= area.top && r.bottom <= area.bottom && r.left >= area.left && r.right <= area.right
+        )
+      })
+      return (
+        visible.length === count &&
+        visible.every((panel) => {
+          const title = panel.querySelector('h3')
+          const chart = panel.querySelector('.field canvas, .plot svg')
+          return title.scrollHeight <= title.clientHeight && chart?.getBoundingClientRect().height > 70
+        })
+      )
+    }, expected)
+  assert.equal(await density.getAttribute('aria-pressed'), 'false')
+  await checkGrid(4)
+  await density.click()
+  await p.setViewportSize({ width: 1280, height: 720 })
+  await checkGrid(9)
+  await p.setViewportSize({ width: 1920, height: 1080 })
+  await checkGrid(10)
+  await p.setViewportSize({ width: 1366, height: 840 })
   await click('Run setup')
   await p.locator('.setup-body .katex').first().waitFor()
   await p.locator('.setup-body summary').first().click()
@@ -44,18 +71,22 @@ try {
   assert.equal(await p.locator('.katex-error').count(), 0)
   await click('Pin setup')
   await p.locator('.setup-dock .equation').first().waitFor()
+  await checkGrid(9)
   await click('Unpin setup')
   await click('Collapse Gradient norm')
   assert.equal(await p.locator('.dashboard .collapsed').count(), 1)
   await click('Open Gradient norm')
   await click('Expand Loss')
   await p.locator('.panel.enlarged').waitFor()
+  assert.ok((await p.locator('.panel.enlarged').boundingBox()).height > 500)
   await p.keyboard.press('Escape')
   await p.getByLabel('Move Decision boundary').dragTo(p.getByLabel('Move Loss'))
   const firstPanel = () => p.locator('.dashboard .board-tile').first().getAttribute('data-panel')
   assert.equal(await firstPanel(), 'objective')
   await p.getByLabel('Move Loss').press('ArrowRight')
   assert.equal(await firstPanel(), 'boundary')
+  await density.click()
+  await checkGrid(4)
   const canvas = p.locator('.field canvas')
   await p.waitForFunction(
     () => document.querySelector('.field canvas')?.width > 320 && !document.querySelector('.loading'),
@@ -108,6 +139,11 @@ try {
     assert.ok(values[4] <= values[3] && values[3] <= values[5])
   }
   await p.locator('.metric-item .fold').first().click()
+  assert.equal(await p.locator('.metric-grid .collapsed').count(), 1)
+  const openMetric = p.locator('.metric-grid .board-tile:not(.collapsed) .panel')
+  const originalHeight = (await openMetric.boundingBox()).height
+  await density.click()
+  assert.ok((await openMetric.boundingBox()).height < originalHeight)
   assert.equal(await p.locator('.metric-grid .collapsed').count(), 1)
   await click('Performance')
   await click('Run benchmark')
@@ -196,6 +232,7 @@ try {
   await p.waitForTimeout(100)
   await p.reload()
   await done()
+  assert.equal(await density.getAttribute('aria-pressed'), 'true')
   await click('Sweeps')
   await click('Restore 24 saved runs')
   await p.locator('.sweeps .page-head p', { hasText: '24 / 24 complete' }).waitFor()

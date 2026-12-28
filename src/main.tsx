@@ -16,6 +16,7 @@ import {
   Activity,
   Network,
   Grid2x2,
+  Grid3x3,
   History,
   Download,
   ChevronDown,
@@ -395,6 +396,19 @@ function App() {
     setModal('')
     try {
       localStorage.setItem('webrun-setup', value ? 'pinned' : '')
+    } catch {}
+  }
+  const [compactPanels, setCompactPanels] = useState(() => {
+    try {
+      return localStorage.getItem('webrun-density') === 'compact'
+    } catch {
+      return false
+    }
+  })
+  function toggleDensity() {
+    setCompactPanels(!compactPanels)
+    try {
+      localStorage.setItem('webrun-density', compactPanels ? 'standard' : 'compact')
     } catch {}
   }
   const [trial, setTrial] = useState<Run>()
@@ -983,7 +997,7 @@ function App() {
           </>
         )}
         {chartTab && run && (
-          <main className="workspace">
+          <main className={'workspace' + (compactPanels && tab !== 'Graph' ? ' compact-panels' : '')}>
             <div className="runbar">
               <button
                 className="config-mobile icon"
@@ -1022,48 +1036,62 @@ function App() {
                 )}
               </span>
               <span className="spacer" />
-              <button
-                className="secondary extend-button"
-                disabled={
-                  busy ||
-                  !run.done ||
-                  run.divergent ||
-                  !!run.error ||
-                  run.states.at(-1)?.t !== max ||
-                  max >= 10000
-                }
-                title={
-                  max >= 10000
-                    ? 'This run has reached the 10,000 step limit'
-                    : 'Resume from the final checkpoint'
-                }
-                onClick={() => {
-                  play(false)
-                  setModal('extend')
-                }}
-              >
-                <StepForward />
-                Train more
-              </button>
-              <button
-                className={'secondary ' + (other ? 'highlight' : '')}
-                onClick={() => (other ? setCompare(-1) : setModal('compare'))}
-              >
-                <GitCompare />
-                {other ? runName(other.id) : 'Compare'}
-                {other && <X />}
-              </button>
-              <button
-                className="secondary"
-                disabled={busy || !run.states.length || t === 10000}
-                onClick={() => {
-                  play(false)
-                  setModal('fork')
-                }}
-              >
-                <GitFork />
-                Fork
-              </button>
+              <div className="run-actions">
+                {tab !== 'Graph' && (
+                  <button
+                    className="secondary density"
+                    aria-label="Compact panels"
+                    aria-pressed={compactPanels}
+                    title={compactPanels ? 'Restore standard panel size' : 'Fit more panels on screen'}
+                    onClick={toggleDensity}
+                  >
+                    <Grid3x3 />
+                    Compact
+                  </button>
+                )}
+                <button
+                  className="secondary extend-button"
+                  disabled={
+                    busy ||
+                    !run.done ||
+                    run.divergent ||
+                    !!run.error ||
+                    run.states.at(-1)?.t !== max ||
+                    max >= 10000
+                  }
+                  title={
+                    max >= 10000
+                      ? 'This run has reached the 10,000 step limit'
+                      : 'Resume from the final checkpoint'
+                  }
+                  onClick={() => {
+                    play(false)
+                    setModal('extend')
+                  }}
+                >
+                  <StepForward />
+                  Train more
+                </button>
+                <button
+                  className={'secondary ' + (other ? 'highlight' : '')}
+                  onClick={() => (other ? setCompare(-1) : setModal('compare'))}
+                >
+                  <GitCompare />
+                  {other ? runName(other.id) : 'Compare'}
+                  {other && <X />}
+                </button>
+                <button
+                  className="secondary"
+                  disabled={busy || !run.states.length || t === 10000}
+                  onClick={() => {
+                    play(false)
+                    setModal('fork')
+                  }}
+                >
+                  <GitFork />
+                  Fork
+                </button>
+              </div>
             </div>
             {tab === 'Metrics' ? (
               <Metrics

@@ -44,6 +44,12 @@ the start step and exclude the stop step. This record contains the configuration
 and backend for each interval. The experiment editor and share links use a
 single draft configuration.
 
+Select [**Compact**](docs/compact.png) next to **Train more** to fit more
+panels on screen. The grid adapts to the available width. At 1280 × 720,
+the Playground fits nine panels with the standard sidebar. Select **Compact**
+again to return to the original size. Playground and Metrics share this
+preference on your device.
+
 Scroll the Playground for validation accuracy, parameter norm, learning rate,
 relative gradient norm, stalled updates and Lanczos residuals. Drag the grip
 on a chart, or focus it and use the arrow keys to reorder. The chevron folds a
