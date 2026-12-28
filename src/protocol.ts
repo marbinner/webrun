@@ -1,5 +1,5 @@
 import type { Config } from './config'
-import type { State, Row, View } from './engine'
+import type { State, Row, View, Surface } from './engine'
 import type { Task, Profile } from './execution'
 
 // Only structured-cloneable data crosses a worker boundary. A checkpoint belongs
@@ -48,22 +48,25 @@ export type LaneRequest =
 export type LaneEvent = TrainingEvent | { type: 'ready' }
 
 export type InspectionRequest = {
-  type: 'view' | 'fork'
+  type: 'view' | 'fork' | 'surface'
   c: Config
-  start: State
+  start?: State
   t: number
   id: number
   key: string
   path: string
-  surface: boolean
-  edges: boolean
 }
 export type InspectionEvent =
+  | { type: 'surface'; result: Surface; key: string }
   | { type: 'fork'; state: State; key: string }
   | { type: 'inspectError'; message: string; key: string }
   | { type: 'view'; result: View; key: string }
 
-export type TraceRequest = { c: Config; state: State; steps: number[]; formulas: string[] }
+export type TraceRequest = {
+  c: Config
+  segments: { state: State; steps: number[] }[]
+  formulas: string[]
+}
 export type TraceEvent =
   { rows: { t: number; values: (number | string | undefined)[] }[] } | { error: string }
 

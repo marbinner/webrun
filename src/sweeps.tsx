@@ -26,7 +26,6 @@ function TraceComparison({ runs }: { runs: Run[] }) {
     [selected, step] = useState<number>()
   const [metric, set] = useState('Validation loss')
   const rows = runs.filter((r) => r.done && r.rows.length && !r.error)
-  if (!rows.length) return null
   const max = Math.max(...rows.map((r) => r.c.steps))
   const key =
     metric === 'Validation loss'
@@ -36,7 +35,11 @@ function TraceComparison({ runs }: { runs: Run[] }) {
         : metric === 'Gradient norm'
           ? 'grad'
           : 'lambda'
-  const series = rows.slice(0, 6).map((r, i) => getSeries(r.rows, key, '#' + r.id, palette[i]))
+  const series = useMemo(
+    () => rows.slice(0, 6).map((r, i) => getSeries(r.rows, key, '#' + r.id, palette[i])),
+    [runs, rows.length, key],
+  )
+  if (!rows.length) return null
   return (
     <div className="trace-panel">
       <Plot
@@ -103,20 +106,27 @@ function Results({
   const x = varied.includes(h) ? h : (varied.find((k) => k !== v) ?? h)
   const y =
     varied.includes(v) && x !== v ? v : (varied.find((k) => k !== x) ?? axes.find((k) => k !== x)!)
-  const facets = varied.filter((k) => k !== x && k !== y && k !== 'dataset')
   const sets = x === 'dataset' || y === 'dataset' ? ['All datasets'] : options.dataset
-  const cells = new Map<string, Run[]>()
-  for (const r of group) {
-    if (paired && !['FP32', target].includes(r.c.precision)) continue
-    if (!facets.every((k) => !filters[k] || filters[k] === 'All' || String(r.c[k]) === filters[k]))
-      continue
-    const key = [sets.length === 1 ? sets[0] : r.c.dataset, r.c[x], r.c[y]].join('|')
-    if (!cells.has(key)) cells.set(key, [])
-    cells.get(key)!.push(r)
-  }
+  // Runs are updated in place. Cell membership depends on configs and
+  // filters, whereas score summaries also depend on training progress.
+  const { cells, all, facets } = useMemo(() => {
+    const facets = keys.filter(
+      (k) => k !== x && k !== y && k !== 'dataset' && !(paired && k === 'precision'),
+    )
+    const cells = new Map<string, Run[]>()
+    for (const r of group) {
+      if (paired && !['FP32', target].includes(r.c.precision)) continue
+      if (!facets.every((k) => !filters[k] || filters[k] === 'All' || String(r.c[k]) === filters[k]))
+        continue
+      const key = [sets.length === 1 ? sets[0] : r.c.dataset, r.c[x], r.c[y]].join('|')
+      if (!cells.has(key)) cells.set(key, [])
+      cells.get(key)!.push(r)
+    }
+    return { cells, all: [...cells.values()].flat(), facets }
+  }, [keys, group, filters, x, y, paired, target, sets[0], sets.length])
   const summaries = useMemo(
     () => new Map([...cells].map(([k, rs]) => [k, summarize(rs, metric, target)])),
-    [group, rev, filters, metric, x, y, target],
+    [cells, rev, metric, target],
   )
   const available = [...summaries.values()].flatMap((m) => (m.median == null ? [] : [m.median]))
   const lo = Math.min(...available),
@@ -129,7 +139,7 @@ function Results({
         ? fmt(n * 100, 1) + '%'
         : fmt(n, 4)
   const chosen = selected && cells.has(selected) ? selected : ''
-  const runs = cells.get(chosen) ?? [...cells.values()].flat()
+  const runs = cells.get(chosen) ?? all
   const sel = summaries.get(chosen)
   const total = Math.ceil(runs.length / 50)
   function axis(val: Field, set: (k: Field) => void, except: Field, title: string) {
@@ -404,6 +414,10 @@ export function Sweeps({
       return { error: (e as Error).message, rows: [], peak: 0 }
     }
   }, [custom, ref])
+  const current = useMemo(
+    () => (group.length ? group : inputs.rows.map((c, i) => makeRun(i + 1, c))),
+    [group, inputs],
+  )
   if (!visible) return null
   function applyPreset(name: string) {
     setPreset(name)
@@ -418,10 +432,14 @@ export function Sweeps({
       ),
     )
   }
-  const current = group.length ? group : inputs.rows.map((c, i) => makeRun(i + 1, c))
-  const completed = group.filter((r) => r.done).length,
-    diverged = group.filter((r) => r.divergent).length,
-    errors = group.filter((r) => r.error).length
+  let completed = 0,
+    diverged = 0,
+    errors = 0
+  for (const r of group) {
+    if (r.done) completed++
+    if (r.divergent) diverged++
+    if (r.error) errors++
+  }
   const total = current.length
   function begin() {
     if (inputs.rows.length) {

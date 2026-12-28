@@ -7,8 +7,7 @@ export async function cpu(
   { send, yieldUI, stopping }: Runtime,
 ) {
   const now = performance.now()
-  const eng = await machine(c)
-  if (start) eng.load(start)
+  const eng = await machine(c, start)
   const stride = interval(c, eng.graph),
     t0 = start?.t ?? 0
   const stats = profile(eng.graph, 1, threads, reason, calibration)
@@ -31,7 +30,11 @@ export async function cpu(
     phase = performance.now()
     const row = eng.row(t, stalled)
     stats.train += performance.now() - phase
-    if (valid(row)) await eng.extra(row, false, stats, cancelled)
+    if (
+      (cancelled || t === c.steps || t % c.valid === 0 || (c.probe && t % c.probe === 0)) &&
+      valid(row)
+    )
+      await eng.extra(row, false, stats, cancelled)
     phase = performance.now()
     rows.push(row)
     const divergent = !valid(row),
@@ -59,8 +62,10 @@ export async function cpu(
         rows = []
         states = []
       }
-      await yieldUI()
-      last = performance.now()
+      if (!done) {
+        await yieldUI()
+        last = performance.now()
+      }
     }
     if (done) break
   }

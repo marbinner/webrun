@@ -1,9 +1,18 @@
-import { useId, useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import {
+  memo,
+  useId,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  type ReactNode,
+} from 'react'
 import { Maximize2, Minimize2, Info, ChevronDown, Check, SlidersHorizontal } from 'lucide-react'
 import { PanelControls, useTile } from './board'
 import { type Config } from './config'
 import { data } from './data'
-import { type Row, type View } from './engine'
+import { type Row, type Surface } from './engine'
 import { fmt } from './format'
 export const purple = '#b59aff',
   mint = '#4adebf',
@@ -91,8 +100,8 @@ export function Legend({ color, children }: { color: string; children: ReactNode
     </span>
   )
 }
-export function Mini({ name }: { name: string }) {
-  const points = data({ dataset: name, size: 70, dataSeed: 17, noise: 0.09 } as Config)
+export const Mini = memo(function Mini({ name }: { name: string }) {
+  const points = data({ dataset: name, size: 70, dataSeed: 17, noise: 0.09 })
   return (
     <svg viewBox="-2 -2 4 4" aria-hidden="true">
       {points.map(([x, y, c], i) => (
@@ -100,7 +109,7 @@ export function Mini({ name }: { name: string }) {
       ))}
     </svg>
   )
-}
+})
 function sample(a: Float32Array, n: number, x: number, y: number) {
   const u = Math.min(n - 1.00001, x * (n - 1)),
     v = Math.min(n - 1.00001, y * (n - 1)),
@@ -112,16 +121,28 @@ function sample(a: Float32Array, n: number, x: number, y: number) {
     (v - j) * ((1 - u + i) * a[k + n] + (u - i) * a[k + n + 1])
   )
 }
-export function Boundary({ c, view, acc }: { c: Config; view?: View; acc?: number }) {
+export function Boundary({
+  c,
+  view,
+  acc,
+  onVisibility,
+}: {
+  c: Config
+  view?: Surface
+  acc?: number
+  onVisibility: (visible: boolean) => void
+}) {
   const { ref, w, h } = useSize(),
     cv = useRef<HTMLCanvasElement>(null)
   const [display, set] = useState('Training')
   const [hover, tip] = useState<number>()
   const points = useMemo(() => data(c, display === 'Validation'), [c, display])
+  const closed = useTile()?.closed
+  useEffect(() => onVisibility(!closed), [closed, onVisibility])
   const a = view?.surface,
     n = view?.side || 0
   useLayoutEffect(() => {
-    if (!cv.current || !w || !h) return
+    if (closed || !cv.current || !w || !h) return
     const canvas = cv.current,
       ctx = canvas.getContext('2d')!,
       ratio = Math.min(window.devicePixelRatio || 1, 2)
@@ -146,19 +167,29 @@ export function Boundary({ c, view, acc }: { c: Config; view?: View; acc?: numbe
       off.getContext('2d')!.putImageData(img, 0, 0)
       ctx.drawImage(off, 0, 0)
       // Marching squares on a logit scale emphasizes level sets in confident regions.
+      const s = new Float64Array(5)
       for (const threshold of [-8, -5, -3, -1.5, 0, 1.5, 3, 5, 8]) {
         const level = 1 / (1 + Math.exp(-threshold))
         ctx.beginPath()
         for (let y = 0; y < n - 1; y++)
           for (let x = 0; x < n - 1; x++) {
             const k = y * n + x
-            const s = [a[k], a[k + 1], a[k + n + 1], a[k + n], a[k]]
+            s[0] = s[4] = a[k]
+            s[1] = a[k + 1]
+            s[2] = a[k + n + 1]
+            s[3] = a[k + n]
+            if (
+              s[0] < level === s[1] < level &&
+              s[0] < level === s[2] < level &&
+              s[0] < level === s[3] < level
+            )
+              continue
             let move = true
             for (let j = 0; j < 4; j++) {
               if (s[j] < level === s[j + 1] < level) continue
               const t = (level - s[j]) / (s[j + 1] - s[j])
-              const xx = x + [t, 1, 1 - t, 0][j],
-                yy = y + [0, t, 1, 1 - t][j]
+              const xx = x + (j === 0 ? t : j === 1 ? 1 : j === 2 ? 1 - t : 0),
+                yy = y + (j === 0 ? 0 : j === 1 ? t : j === 2 ? 1 : 1 - t)
               ctx[move ? 'moveTo' : 'lineTo']((xx * w) / (n - 1), (yy * h) / (n - 1))
               move = !move
             }
@@ -196,7 +227,7 @@ export function Boundary({ c, view, acc }: { c: Config; view?: View; acc?: numbe
         ctx.fill()
         ctx.stroke()
       }
-  }, [a, n, w, h, display, points, c.size])
+  }, [a, n, w, h, display, points, c.size, closed])
   return (
     <Panel
       title="Decision boundary"
@@ -280,6 +311,63 @@ function ticks(low: number, high: number, count: number) {
     values: Array.from({ length: Math.round((max - min) / step) + 1 }, (_, i) => min + i * step),
   }
 }
+// Sparse validation and probe curves show the nearest observation at or before
+// the focused step. Keep the entire trace, including single-step extrema.
+function latestPoint(points: number[][], focus: number) {
+  let lo = 0,
+    hi = points.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (points[mid][0] <= focus) lo = mid + 1
+    else hi = mid
+  }
+  return lo ? points[lo - 1][0] : -1
+}
+
+function plotGeometry(series: Series[], log: boolean, steps: number, w: number, h: number) {
+  const transform = (value: number) => (log ? Math.log10(value) : value)
+  let max = -Infinity,
+    min = Infinity
+  const lines = series.map((s) => {
+    const points: number[][] = []
+    s.ys.forEach((v, i) => {
+      if (v == null || !Number.isFinite(v) || (log && v <= 0)) return
+      const y = transform(v)
+      max = Math.max(max, y)
+      min = Math.min(min, y)
+      points.push([i, y])
+    })
+    return { ...s, points }
+  })
+  const empty = max === -Infinity
+  if (empty) {
+    max = 1
+    min = 0
+  }
+  if (!log && min > 0) min = 0
+  if (min === max) {
+    const margin = Math.max(1, Math.abs(max) * 0.1)
+    max += margin
+    min -= margin
+  }
+  const yr = ticks(min, max, h > 260 ? 7 : h > 135 ? 5 : 3)
+  const left = 41,
+    right = w - 12,
+    top = 10,
+    bottom = h - 23
+  const x = (i: number) => left + ((right - left) * i) / steps,
+    y = (v: number) => bottom - ((bottom - top) * (v - yr.min)) / (yr.max - yr.min)
+  const xTicks = Array.from({ length: w < 380 ? 5 : 7 }, (_, i) =>
+    Math.round((i * steps) / (w < 380 ? 4 : 6)),
+  )
+  const round = (v: number) => v.toFixed(2)
+  const paths = lines.map((line) => {
+    const d = line.points.map(([i, v], k) => `${k ? 'L' : 'M'}${round(x(i))} ${round(y(v))}`).join('')
+    return { ...line, d }
+  })
+  return { empty, yr, left, right, top, bottom, x, y, xTicks, paths }
+}
+
 export function Plot({
   title,
   info,
@@ -308,47 +396,15 @@ export function Plot({
   const log = scale === 'Log',
     focus = hover ?? t
   const transform = (y: number) => (log ? Math.log10(y) : y)
-  let max = -Infinity,
-    min = Infinity
-  const lines = series.map((s) => {
-    let latest: number | undefined,
-      at = -1
-    const points: number[][] = []
-    s.ys.forEach((v, i) => {
-      if (v == null || !Number.isFinite(v) || (log && v <= 0)) return
-      let y = transform(v)
-      max = Math.max(max, y)
-      min = Math.min(min, y)
-      if (i <= focus) {
-        latest = v
-        at = i
-      }
-      points.push([i, y])
-    })
-    return { ...s, latest, at, points }
-  })
-  const empty = max === -Infinity
-  if (empty) {
-    max = 1
-    min = 0
-  }
-  if (!log && min > 0) min = 0
-  if (min === max) {
-    const margin = Math.max(1, Math.abs(max) * 0.1)
-    max += margin
-    min -= margin
-  }
-  const yr = ticks(min, max, h > 260 ? 7 : h > 135 ? 5 : 3)
-  const left = 41,
-    right = w - 12,
-    top = 10,
-    bottom = h - 23
-  const x = (i: number) => left + ((right - left) * i) / steps,
-    y = (v: number) => bottom - ((bottom - top) * (v - yr.min)) / (yr.max - yr.min)
-  const xTicks = Array.from({ length: w < 380 ? 5 : 7 }, (_, i) =>
-    Math.round((i * steps) / (w < 380 ? 4 : 6)),
+  const closed = useTile()?.closed
+  const { empty, yr, left, right, top, bottom, x, y, xTicks, paths } = useMemo(
+    () => plotGeometry(closed ? [] : series, log, steps, w, h),
+    [series, log, steps, w, h, closed],
   )
-  const round = (v: number) => v.toFixed(2)
+  const lines = paths.map((line) => {
+    const at = latestPoint(line.points, focus)
+    return { ...line, at, latest: line.ys[at] }
+  })
   const id = useId()
   function fromEvent(e: React.PointerEvent) {
     return Math.min(
@@ -425,11 +481,8 @@ export function Plot({
                 </text>
               </g>
             ))}
-            {lines.map(({ points, color, dash }, j) => {
+            {lines.map(({ points, color, dash, d }, j) => {
               if (!points.length) return null
-              const d = points
-                .map(([i, v], k) => `${k ? 'L' : 'M'}${round(x(i))} ${round(y(v))}`)
-                .join('')
               return (
                 <g key={j}>
                   {!j && <path d={d + `V${bottom}H${x(points[0][0])}Z`} fill={`url(#${id})`} />}

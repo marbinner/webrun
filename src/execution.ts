@@ -43,7 +43,8 @@ export function profile(
     threads,
     reason,
     probePath: 'Off',
-    memory: (g.bytes + g.probeBytes) * lanes,
+    // The GPU validates lanes sequentially in one host graph.
+    memory: g.bytes + g.probeBytes,
     calibration,
   }
 }

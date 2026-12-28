@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { type Run, configAt } from '../run'
 import type { Config } from '../config'
-import type { View, State } from '../engine'
+import type { Surface, View, State } from '../engine'
 import { validate } from '../graph'
 import { inspectionWorker } from '../workers'
 import type { Inspector, InspectionEvent } from '../protocol'
@@ -19,6 +19,9 @@ type Options = {
 }
 export function useInspection({ run, t, node, tab, playing, job, launch, setError, close }: Options) {
   const [view, show] = useState<View>()
+  const [surface, showSurface] = useState<Surface>()
+  const [surfaceVisible, setSurfaceVisible] = useState(true)
+  const sent = useRef<{ c: Config; start: State } | undefined>(undefined)
   const [tick, setTick] = useState(0)
   const inspector = useRef<Inspector | null>(null)
   const pending = useRef(false)
@@ -37,6 +40,7 @@ export function useInspection({ run, t, node, tab, playing, job, launch, setErro
   inspectorRef.current = (d) => {
     pending.current = false
     if (d.type === 'inspectError') {
+      sent.current = undefined
       setError(d.message)
       forkPending.current = false
       return
@@ -47,8 +51,9 @@ export function useInspection({ run, t, node, tab, playing, job, launch, setErro
       if (payload && run && d.key === currentKey.current) launch(payload, d.state, run)
       return
     }
-    if (currentKey.current === d.key) show(d.result)
-    else setTick((x) => x + 1)
+    if (currentKey.current !== d.key) setTick((x) => x + 1)
+    else if (d.type === 'surface') showSurface(d.result)
+    else show(d.result)
   }
   const forkConfig = useRef<Config | null>(null)
   function requestView(fork?: Config) {
@@ -60,6 +65,7 @@ export function useInspection({ run, t, node, tab, playing, job, launch, setErro
         pending.current = false
         forkPending.current = false
         v.terminate()
+        sent.current = undefined
         inspector.current = null
         setError(e.message)
       }
@@ -67,23 +73,24 @@ export function useInspection({ run, t, node, tab, playing, job, launch, setErro
     }
     const start = run.states.findLast((s) => s.t <= t)
     if (!start) return
-    pending.current = true
     const original = configAt(run, t)
+    const repeat = !pending.current && sent.current?.start === start && sent.current.c === original
+    pending.current = true
+    sent.current = { start, c: original }
     inspector.current.postMessage({
-      type: fork ? 'fork' : 'view',
+      type: fork ? 'fork' : tab === 'Playground' ? 'surface' : 'view',
       c: original,
       t,
       id: node,
       key,
       path: run.ancestry?.find((a) => t < a.stop)?.path ?? run.path,
-      start,
-      surface: tab === 'Playground' && !fork,
-      edges: tab === 'Graph',
+      start: repeat ? undefined : start,
     })
   }
   useEffect(() => {
     if (
       (tab !== 'Playground' && tab !== 'Graph') ||
+      (tab === 'Playground' && !surfaceVisible) ||
       !run?.states.length ||
       pending.current ||
       forkPending.current
@@ -91,7 +98,7 @@ export function useInspection({ run, t, node, tab, playing, job, launch, setErro
       return
     const id = setTimeout(() => requestView(), playing ? 0 : 14)
     return () => clearTimeout(id)
-  }, [key, tick, run?.states.length, job])
+  }, [key, tick, run?.states.length, job, surfaceVisible])
   function fork(config: Config) {
     if (!run) return
     try {
@@ -109,5 +116,15 @@ export function useInspection({ run, t, node, tab, playing, job, launch, setErro
     }
   }
 
-  return { view, fork, clearView: () => show(undefined) }
+  return {
+    view,
+    surface,
+    setSurfaceVisible,
+    fork,
+    clearView: () => {
+      show(undefined)
+      showSurface(undefined)
+      sent.current = undefined
+    },
+  }
 }

@@ -66,11 +66,16 @@ export function useTraining(
     setPaused(false)
     setError('')
     const map = new Map(list.map((r) => [r.id, r]))
+    let active: number[] | undefined
     let timer = 0
     const repaint = () => {
       if (!timer)
         timer = requestAnimationFrame(() => {
           timer = 0
+          if (active && runner === w.current) {
+            ids(active)
+            active = undefined
+          }
           refresh((x) => x + 1)
         })
     }
@@ -98,7 +103,10 @@ export function useTraining(
     runner.onmessage = ({ data: d }) => {
       if (w.current !== runner) return
       if (d.type === 'active') {
-        ids(d.ids)
+        if (isSweep) {
+          active = d.ids
+          repaint()
+        }
         return
       }
       if (d.type === 'fallback') {

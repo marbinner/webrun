@@ -9,8 +9,18 @@ export function rng(seed: number) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296
   }
 }
-export type Point = [number, number, number]
-export function data(c: Config, valid = false): Point[] {
+export type Point = readonly [number, number, number]
+
+// Sweeps vary the model seed much more often than the dataset. Bound the
+// worker-local cache to four train/validation pairs, including custom sweeps.
+const samples = new Map<string, readonly Point[]>()
+export function data(
+  c: Pick<Config, 'dataset' | 'size' | 'noise' | 'dataSeed'>,
+  valid = false,
+): readonly Point[] {
+  const key = [c.dataset, c.size, c.dataSeed, c.noise, valid].join('|')
+  const hit = samples.get(key)
+  if (hit) return hit
   const u = rng(c.dataSeed + (valid ? 79219 : 0)),
     gauss = () => Math.sqrt(-2 * Math.log(1 - u())) * Math.cos(2 * Math.PI * u())
   const result: Point[] = []
@@ -46,6 +56,8 @@ export function data(c: Config, valid = false): Point[] {
     }
     result.push([x + gauss() * c.noise, y + gauss() * c.noise, l])
   }
+  if (samples.size >= 8) samples.delete(samples.keys().next().value!)
+  samples.set(key, result)
   return result
 }
 // Each machine reuses a shuffled permutation for every minibatch in its epoch.
@@ -59,7 +71,7 @@ export function batchIDs(c: Config, step: number) {
     offset = first % c.size
   while (ids.length < c.batch) {
     let cached = shuffles.get(c)
-    if (!cached || cached.epoch !== epoch) {
+    if (!cached || (c.batch !== c.size && cached.epoch !== epoch)) {
       const order = Array.from({ length: c.size }, (_, i) => i)
       const rand = rng(c.seed + 1337 + Math.imul(epoch, 0x9e3779b9))
       if (c.batch !== c.size)
@@ -70,7 +82,10 @@ export function batchIDs(c: Config, step: number) {
       cached = { epoch, order }
       shuffles.set(c, cached)
     }
-    ids.push(...cached.order.slice(offset, offset + c.batch - ids.length))
+    if (c.batch === c.size) return cached.order
+    const stop = Math.min(c.size, offset + c.batch - ids.length)
+    if (!ids.length && stop - offset === c.batch) return cached.order.slice(offset, stop)
+    for (let i = offset; i < stop; i++) ids.push(cached.order[i])
     offset = 0
     epoch++
   }

@@ -33,7 +33,7 @@ export interface Tensor {
   offset: number
 }
 // The memory estimator must use the same tensor capacity as the WASM allocator.
-export const batchCapacity = (c: Config) => Math.max(512, c.size)
+export const batchCapacity = (c: Config) => c.size
 
 export function compile(c: Config) {
   const nodes: Tensor[] = [],

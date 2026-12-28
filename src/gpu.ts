@@ -40,6 +40,9 @@ export class GpuBatch {
   private stepStride: number
   private plan: { pipe: number; x: number; y: number; offset: number }[] = []
   private samples
+  private input: Float32Array<ArrayBuffer>
+  private settings: Float32Array<ArrayBuffer>
+  private noise: Uint32Array<ArrayBuffer>
   private blocks: number
   private stateSize: number
   private metricSize: number
@@ -61,6 +64,9 @@ export class GpuBatch {
     this.stateSize = count * lanes * this.blocks
     this.metricSize = lanes * (depth + 1) * 4
     this.samples = configs.map((c) => data(c))
+    this.input = new Float32Array(b * 3 * lanes * chunk)
+    this.settings = new Float32Array(6 * lanes * chunk)
+    this.noise = new Uint32Array(this.settings.buffer)
     const stride = Math.max(256, dev.limits.minUniformBufferOffsetAlignment)
     this.stepStride = (depth + 1) * stride
     const u = GPUBufferUsage
@@ -69,10 +75,16 @@ export class GpuBatch {
       this.resources.push(buf)
       return buf
     }
-    const commands = new Uint32Array((chunk * (depth + 1) * stride) / 4)
+    // A final command reduces every layer in one dispatch. The uniforms
+    // already have 256-byte alignment, leaving room for 20 parameter offsets.
+    const boundaries = graph.params.filter((_, i) => i % 2 === 0).map((p) => p.offset)
+    boundaries.push(count)
+    if (boundaries.length > 20) throw Error('Too many layers for the GPU reduction layout')
+    const commands = new Uint32Array((chunk * this.stepStride) / 4)
     for (let slot = 0; slot < chunk; slot++) {
       for (let i = 0; i <= depth; i++) {
-        const offset = (slot * (depth + 1) + i) * stride
+        const offset = slot * this.stepStride + i * stride
+        if (i === depth) commands.set(boundaries, offset / 4 + 16)
         commands.set(
           [...command(i), slot, storage, +(c.optimizer === 'AdamW'), +(c.loss === 'MSE')],
           offset / 4,
@@ -101,9 +113,8 @@ export class GpuBatch {
           y: 1,
           offset: i * stride,
         })
-      this.plan.push({ pipe: 3, x: 1, y: 1, offset: i * stride })
     }
-    this.plan.push({ pipe: 3, x: 1, y: 1, offset: depth * stride })
+    this.plan.push({ pipe: 3, x: depth + 1, y: 1, offset: depth * stride })
     this.buffers = [
       make(commands.length, u.UNIFORM | u.COPY_DST),
       make(this.stateSize),
@@ -120,7 +131,7 @@ export class GpuBatch {
       layout: group,
       entries: this.buffers.map((buffer, binding) => ({
         binding,
-        resource: { buffer, size: binding === 0 ? 64 : undefined },
+        resource: { buffer, size: binding === 0 ? 144 : undefined },
       })),
     })
     dev.queue.writeBuffer(this.buffers[0], 0, commands)
@@ -140,21 +151,30 @@ export class GpuBatch {
       cs = this.configs,
       lanes = cs.length,
       b = cs[0].batch
-    const input = new Float32Array(b * 3 * amount * lanes),
-      settings = new Float32Array(6 * amount * lanes)
-    const noise = new Uint32Array(settings.buffer)
+    const { input, settings, noise } = this
     const enc = dev.createCommandEncoder(),
       pass = enc.beginComputePass()
     for (let s = 0; s < amount; s++) {
+      const step = t + s
+      const correction2 = 1 - 0.999 ** (step + 1)
+      const salt = Math.imul(step + 1, 0x9e3779b9)
       cs.forEach((c, lane) => {
         const k = s * lanes + lane
-        const ids = batchIDs(c, t + s)
-        for (let i = 0; i < b; i++) input.set(this.samples[lane][ids[i]], (k * b + i) * 3)
-        settings.set(
-          [lrAt(c, t + s), c.momentum, c.decay, 1 - c.momentum ** (t + s + 1), 1 - 0.999 ** (t + s + 1)],
-          k * 6,
-        )
-        noise[k * 6 + 5] = c.seed ^ Math.imul(t + s + 1, 0x9e3779b9)
+        const ids = batchIDs(c, step)
+        const samples = this.samples[lane]
+        for (let i = 0, p = k * b * 3; i < b; i++, p += 3) {
+          const point = samples[ids[i]]
+          input[p] = point[0]
+          input[p + 1] = point[1]
+          input[p + 2] = point[2]
+        }
+        const offset = k * 6
+        settings[offset] = lrAt(c, step)
+        settings[offset + 1] = c.momentum
+        settings[offset + 2] = c.decay
+        settings[offset + 3] = 1 - c.momentum ** (step + 1)
+        settings[offset + 4] = correction2
+        noise[offset + 5] = c.seed ^ salt
       })
       for (const op of this.plan) {
         pass.setPipeline(pipes[op.pipe])
@@ -166,8 +186,8 @@ export class GpuBatch {
     const metricBytes = this.metricSize * amount * 4
     enc.copyBufferToBuffer(this.buffers[7], 0, this.read, 0, metricBytes)
     if (save) enc.copyBufferToBuffer(this.buffers[1], 0, this.stateRead, 0, this.stateSize * 4)
-    dev.queue.writeBuffer(this.buffers[4], 0, input)
-    dev.queue.writeBuffer(this.buffers[5], 0, settings)
+    dev.queue.writeBuffer(this.buffers[4], 0, input, 0, amount * lanes * b * 3)
+    dev.queue.writeBuffer(this.buffers[5], 0, settings, 0, amount * lanes * 6)
     dev.queue.submit([enc.finish()])
     await Promise.all([
       this.read.mapAsync(GPUMapMode.READ, 0, metricBytes),

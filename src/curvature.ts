@@ -79,11 +79,10 @@ export async function createProbe(ctx: GPUContext, cs: Config[], g: Graph, state
   })
   dev.queue.writeBuffer(buffers[0], 0, commands)
   const samples = new Float32Array(lanes * n * 3)
-  cs.forEach((v, lane) =>
-    data(v)
-      .slice(0, n)
-      .forEach((p, j) => samples.set(p, 3 * (lane * n + j))),
-  )
+  cs.forEach((config, lane) => {
+    const points = data(config)
+    for (let j = 0; j < n; j++) samples.set(points[j], 3 * (lane * n + j))
+  })
   dev.queue.writeBuffer(buffers[4], 0, samples)
   // Match Rust's starting vector. Slot zero survives all iterations and can be reused.
   let seed = 1729,

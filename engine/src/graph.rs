@@ -1,5 +1,5 @@
 use crate::number::{quantize, stochastic_bf16, Real};
-// Numeric ABI shared with src/graph.ts. A tensor is [batch, rows, cols] or a
+// Numeric ABI shared with src/abi.ts. A tensor is [batch, rows, cols] or a
 // parameter [rows,cols]. Matmul shares the right matrix across all examples.
 pub const INPUT: u32 = 0;
 pub const PARAM: u32 = 1;
@@ -62,8 +62,11 @@ pub struct Graph<T> {
 }
 impl<T: Real> Graph<T> {
     pub fn add(&mut self, node: Node, batch: usize) {
+        self.allocate(node, batch, true)
+    }
+    pub(super) fn allocate(&mut self, node: Node, batch: usize, optimizer: bool) {
         let n = node.len(batch);
-        let p = if node.op == PARAM { n } else { 0 };
+        let p = if optimizer && node.op == PARAM { n } else { 0 };
         self.v.push(vec![T::default(); n]);
         self.g.push(vec![T::default(); n]);
         self.m.push(vec![T::default(); p]);
@@ -112,8 +115,7 @@ impl<T: Real> Graph<T> {
                         node,
                         n,
                         side,
-                        &self.nodes,
-                        &self.v,
+                        Inputs::new(&self.nodes, &self.v, i, n, self.act_format),
                         d,
                         &mut prior[j][..self.nodes[j].len(n)],
                     )
@@ -131,8 +133,7 @@ impl<T: Real> Graph<T> {
             node,
             n,
             side,
-            &self.nodes,
-            &self.v,
+            Inputs::new(&self.nodes, &self.v, i, n, self.act_format),
             &self.g[i][..node.len(n)],
             &mut self.edge,
         );
@@ -244,6 +245,37 @@ fn axpy<T: Real>(y: &mut [T], x: &[T], a: T) {
         *u += *v * a
     }
 }
+// Four independent dot products share each incoming gradient. Keep each
+// accumulator in its original order, including for dual and FP64 arithmetic.
+#[inline]
+fn input_gradient<T: Real>(dx: &mut [T], dy: &[T], weights: &[T]) {
+    let c = dy.len();
+    let mut inputs = dx.chunks_exact_mut(4);
+    let mut rows = weights.chunks_exact(4 * c);
+    for (out, block) in inputs.by_ref().zip(rows.by_ref()) {
+        let (w0, rest) = block.split_at(c);
+        let (w1, rest) = rest.split_at(c);
+        let (w2, w3) = rest.split_at(c);
+        let mut sums = [T::default(); 4];
+        for (j, &d) in dy.iter().enumerate() {
+            sums[0] += d * w0[j];
+            sums[1] += d * w1[j];
+            sums[2] += d * w2[j];
+            sums[3] += d * w3[j];
+        }
+        for (u, v) in out.iter_mut().zip(sums) {
+            *u += v
+        }
+    }
+    for (u, w) in inputs
+        .into_remainder()
+        .iter_mut()
+        .zip(rows.remainder().chunks_exact(c))
+    {
+        *u += dy.iter().zip(w).fold(T::default(), |s, (&d, &v)| s + d * v);
+    }
+}
+
 fn forward<T: Real>(node: Node, n: usize, a: &[T], b: &[T], out: &mut [T]) {
     let c = node.cols;
     let r = node.rows;
@@ -251,11 +283,30 @@ fn forward<T: Real>(node: Node, n: usize, a: &[T], b: &[T], out: &mut [T]) {
     match node.op {
         MM => {
             let k = b.len() / c;
+            if c == 1 {
+                for (x, y) in a.chunks_exact(k).zip(out) {
+                    *y = x.iter().zip(b).fold(zero, |s, (&u, &w)| s + w * u)
+                }
+                return;
+            }
             out.fill(zero);
             for (x, y) in a.chunks_exact(k).zip(out.chunks_exact_mut(c)) {
                 for (u, w) in x.iter().zip(b.chunks_exact(c)) {
                     axpy(y, w, *u)
                 }
+            }
+        }
+        ADD if a.len() == out.len() && out.len().is_multiple_of(b.len()) => {
+            // Both residual sums and broadcast bias use contiguous rows.
+            for (x, y) in a.chunks_exact(b.len()).zip(out.chunks_exact_mut(b.len())) {
+                for ((dst, &u), &v) in y.iter_mut().zip(x).zip(b) {
+                    *dst = u + v
+                }
+            }
+        }
+        MUL if a.len() == out.len() && b.len() == out.len() => {
+            for ((dst, &u), &v) in out.iter_mut().zip(a).zip(b) {
+                *dst = u * v
             }
         }
         ADD | MUL => {
@@ -375,25 +426,51 @@ fn forward<T: Real>(node: Node, n: usize, a: &[T], b: &[T], out: &mut [T]) {
         }
     }
 }
+// Only unrounded activations can supply the exact derivative. Edge inspection
+// and the ordinary backward pass must make the same choice here.
+struct Inputs<'a, T> {
+    a: &'a [T],
+    b: &'a [T],
+    output: Option<&'a [T]>,
+}
+impl<'a, T> Inputs<'a, T> {
+    fn new(nodes: &[Node], v: &'a [Vec<T>], i: usize, n: usize, act_format: u32) -> Self {
+        let node = nodes[i];
+        let values = |j: usize| &v[j][..nodes[j].len(n)];
+        let rounded = act_format != 0 && matches!(node.op, TANH..=SIN | NORM);
+        Self {
+            a: values(node.a),
+            b: values(node.b),
+            output: (!rounded).then(|| values(i)),
+        }
+    }
+}
 fn pullback<T: Real>(
     node: Node,
     n: usize,
     side: usize,
-    nodes: &[Node],
-    v: &[Vec<T>],
+    Inputs { a, b, output }: Inputs<'_, T>,
     d: &[T],
     dst: &mut [T],
 ) {
     let c = node.cols;
     let r = node.rows;
-    let a = &v[node.a][..nodes[node.a].len(n)];
-    let b = &v[node.b][..nodes[node.b].len(n)];
     let zero = T::default();
     let one = T::n(1.);
     match node.op {
         MM => {
             let k = b.len() / c;
-            if side == 1 {
+            if c == 1 {
+                if side == 1 {
+                    for (x, &g) in a.chunks_exact(k).zip(d) {
+                        axpy(dst, x, g)
+                    }
+                } else {
+                    for (dx, &g) in dst.chunks_exact_mut(k).zip(d) {
+                        axpy(dx, b, g)
+                    }
+                }
+            } else if side == 1 {
                 for (x, dy) in a.chunks_exact(k).zip(d.chunks_exact(c)) {
                     for (u, dw) in x.iter().zip(dst.chunks_exact_mut(c)) {
                         axpy(dw, dy, *u)
@@ -401,14 +478,21 @@ fn pullback<T: Real>(
                 }
             } else {
                 for (dx, dy) in dst.chunks_exact_mut(k).zip(d.chunks_exact(c)) {
-                    for (u, w) in dx.iter_mut().zip(b.chunks_exact(c)) {
-                        let mut acc = zero;
-                        for j in 0..c {
-                            acc += dy[j] * w[j];
-                        }
-                        *u += acc;
-                    }
+                    input_gradient(dx, dy, b);
                 }
+            }
+        }
+        ADD if d.len().is_multiple_of(dst.len()) => {
+            for row in d.chunks_exact(dst.len()) {
+                for (u, &g) in dst.iter_mut().zip(row) {
+                    *u += g
+                }
+            }
+        }
+        MUL if a.len() == d.len() && b.len() == d.len() => {
+            let other = if side == 0 { b } else { a };
+            for ((u, &g), &v) in dst.iter_mut().zip(d).zip(other) {
+                *u += g * v
             }
         }
         ADD | MUL => {
@@ -423,13 +507,23 @@ fn pullback<T: Real>(
             }
         }
         NORM | SOFTMAX => {
-            let mut y = vec![zero; c];
-            for ((x, dx), dy) in a
+            let mut scratch = if output.is_none() {
+                vec![zero; c]
+            } else {
+                Vec::new()
+            };
+            for (row, ((x, dx), dy)) in a
                 .chunks_exact(c)
                 .zip(dst.chunks_exact_mut(c))
                 .zip(d.chunks_exact(c))
+                .enumerate()
             {
-                forward(Node { rows: 1, ..node }, 1, x, &[], &mut y);
+                let y = if let Some(out) = output {
+                    &out[row * c..(row + 1) * c]
+                } else {
+                    forward(Node { rows: 1, ..node }, 1, x, &[], &mut scratch);
+                    &scratch[..]
+                };
                 let dot = y.iter().zip(dy).fold(zero, |s, (&u, &g)| s + u * g);
                 if node.op == NORM {
                     let size = T::n(c as f64);
@@ -500,6 +594,16 @@ fn pullback<T: Real>(
                         );
                     }
                 }
+            }
+        }
+        TANH | SIGMOID | EXP if output.is_some() => {
+            for ((u, &y), &g) in dst.iter_mut().zip(output.unwrap()).zip(d) {
+                let factor = match node.op {
+                    TANH => one - y * y,
+                    SIGMOID => y * (one - y),
+                    _ => y,
+                };
+                *u += factor * g;
             }
         }
         MEAN => {

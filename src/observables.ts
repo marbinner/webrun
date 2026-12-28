@@ -220,8 +220,14 @@ export function measurement(m: Machine, t: number) {
           m.update(t)
           const ptr = m.w.capture(0)
           proposed = new m.Array(m.w.memory.buffer, ptr, g.count).slice()
-          stored = m.state(t).buf.slice(0, g.count)
-          for (let j = 0; j < stored.length; j++) stored[j] -= current.buf[j]
+          stored = new m.Array(g.count)
+          for (const param of g.params) {
+            const values = m.view(param)
+            for (let j = 0; j < values.length; j++) {
+              const index = param.offset + j
+              stored[index] = values[j] - current.buf[index]
+            }
+          }
           m.load(current)
         }
         out = (kind === 'update' ? proposed : stored).subarray(p.offset, p.offset + p.rows * p.cols)

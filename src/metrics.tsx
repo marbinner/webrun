@@ -199,6 +199,48 @@ export function Metrics({
     () => [...new Set([1, 2, 5, 10, 25, 50, 100, 250, stride])].sort((a, b) => a - b).map(String),
     [stride],
   )
+  const charts = useMemo(
+    () =>
+      metrics.map((metric, i) => {
+        const a = trace?.data[i],
+          b = reference?.data[i]
+        const distribution = expandMetric(metric.expr).length > 1 && !other
+        return distribution
+          ? [
+              { name: 'Median', ys: a?.ys ?? [], color: palette[0] },
+              { name: 'P10', ys: a?.low ?? [], color: palette[1] },
+              { name: 'P90', ys: a?.high ?? [], color: palette[2] },
+            ]
+          : comparison === 'Difference' && other
+            ? [
+                {
+                  name: runName(run.id) + ' − ' + runName(other.id),
+                  color: palette[i % palette.length],
+                  ys: (a?.ys ?? []).map((v, i) =>
+                    v == null || b?.ys[i] == null ? undefined : v - b.ys[i]!,
+                  ),
+                },
+              ]
+            : [
+                {
+                  name: runName(run.id),
+                  color: palette[i % palette.length],
+                  ys: a?.ys ?? [],
+                },
+                ...(other
+                  ? [
+                      {
+                        name: runName(other.id),
+                        color: palette[i % palette.length] === mint ? palette[0] : mint,
+                        ys: b?.ys ?? [],
+                        dash: true,
+                      },
+                    ]
+                  : []),
+              ]
+      }),
+    [trace, reference, run, other, metrics, comparison],
+  )
   function exportSeries() {
     const rows = [
       'run,step,' +
@@ -308,7 +350,6 @@ export function Metrics({
             const a = trace?.data[i],
               b = reference?.data[i]
             const band = expandMetric(m.expr).length > 1
-            const distribution = band && !other
             const tip = band
               ? m.expr + (other ? ' · comparing medians' : ' · 10th, 50th and 90th percentiles')
               : m.expr
@@ -324,41 +365,7 @@ export function Metrics({
                     onHover={onHover}
                     steps={total}
                     select={go}
-                    series={
-                      distribution
-                        ? [
-                            { name: 'Median', ys: a?.ys ?? [], color: palette[0] },
-                            { name: 'P10', ys: a?.low ?? [], color: palette[1] },
-                            { name: 'P90', ys: a?.high ?? [], color: palette[2] },
-                          ]
-                        : comparison === 'Difference' && other
-                          ? [
-                              {
-                                name: runName(run.id) + ' − ' + runName(other.id),
-                                color: palette[i % palette.length],
-                                ys: (a?.ys ?? []).map((v, i) =>
-                                  v == null || b?.ys[i] == null ? undefined : v - b.ys[i]!,
-                                ),
-                              },
-                            ]
-                          : [
-                              {
-                                name: runName(run.id),
-                                color: palette[i % palette.length],
-                                ys: a?.ys ?? [],
-                              },
-                              ...(other
-                                ? [
-                                    {
-                                      name: runName(other.id),
-                                      color: palette[i % palette.length] === mint ? palette[0] : mint,
-                                      ys: b?.ys ?? [],
-                                      dash: true,
-                                    },
-                                  ]
-                                : []),
-                            ]
-                    }
+                    series={charts[i]}
                     action={
                       <>
                         <button className="icon" title="Edit metric" onClick={() => edit(m)}>

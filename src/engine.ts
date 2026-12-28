@@ -36,10 +36,9 @@ export type Row = {
   iters?: number
   probePath?: string
 }
+export type Surface = { t: number; surface: Float32Array; side: number }
 export type View = {
   t: number
-  surface?: Float32Array
-  side: number
   loss: number
   ids: number[]
   node: number
@@ -54,31 +53,13 @@ export type View = {
   from: number
   source: string
 }
-export async function machine(c: Config) {
+export async function machine(c: Config, start?: State) {
   module ??= fetch(self.location.origin + import.meta.env.BASE_URL + 'engine.wasm').then(async (r) => {
     if (!r.ok) throw Error('Missing engine.wasm. Run npm run wasm.')
     return WebAssembly.compile(await r.arrayBuffer())
   })
   const w = (await WebAssembly.instantiate(await module)).exports as unknown as Wasm
-  return new Machine(c, w)
-}
-export function init(c: Config, graph: Graph) {
-  const V = c.precision === 'FP64' ? Float64Array : Float32Array
-  const buf = new V(graph.count * checkpointBlocks(master(c.precision)).length),
-    random = rng(c.seed)
-  for (const p of graph.params) {
-    if (p.name.startsWith('b')) continue
-    const bound = c.scale * Math.sqrt(6 / (p.rows + (c.init === 'Xavier' ? p.cols : 0)))
-    for (let j = 0; j < p.rows * p.cols; j++) {
-      buf[p.offset + j] =
-        c.init === 'Normal'
-          ? c.scale *
-            Math.sqrt((-2 * Math.log(1 - random())) / p.rows) *
-            Math.cos(2 * Math.PI * random())
-          : (random() * 2 - 1) * bound
-    }
-  }
-  return { t: 0, buf }
+  return new Machine(c, w, start)
 }
 export function interval(c: Config, g: Graph) {
   if (c.record === 'Full') return 1
@@ -90,8 +71,8 @@ export function interval(c: Config, g: Graph) {
 }
 export class Machine {
   graph: Graph
-  train: Point[]
-  test: Point[]
+  train: readonly Point[]
+  test: readonly Point[]
   Array: typeof Float32Array | typeof Float64Array
   format: number
   kinds: readonly BufferKind[]
@@ -100,6 +81,7 @@ export class Machine {
   constructor(
     public c: Config,
     public w: Wasm,
+    start?: State,
   ) {
     this.graph = compile(c)
     this.Array = c.precision === 'FP64' ? Float64Array : Float32Array
@@ -112,8 +94,48 @@ export class Machine {
     w.precision(master(c.precision) ? 1 : c.precision === 'BF16 stochastic' ? 2 : 0, c.seed)
     for (const p of this.graph.nodes)
       w.node(p.op, p.from[0] ?? 0, p.from[1] ?? 0, p.rows, p.cols, batchCapacity(c))
-    this.load(init(c, this.graph))
-    w.round_weights(this.format)
+    if (start) this.load(start)
+    else this.initializeWeights()
+  }
+
+  // Write directly into the WASM parameter blocks. Optimizer buffers are
+  // already zeroed on construction and untouched by GPU validation.
+  initializeWeights() {
+    const { c, graph } = this
+    const random = rng(c.seed)
+    for (const p of graph.params) {
+      const buf = this.view(p)
+      if (p.name.startsWith('b')) {
+        buf.fill(0)
+        continue
+      }
+      const bound = c.scale * Math.sqrt(6 / (p.rows + (c.init === 'Xavier' ? p.cols : 0)))
+      for (let j = 0; j < p.rows * p.cols; j++) {
+        buf[j] =
+          c.init === 'Normal'
+            ? c.scale *
+              Math.sqrt((-2 * Math.log(1 - random())) / p.rows) *
+              Math.cos(2 * Math.PI * random())
+            : (random() * 2 - 1) * bound
+      }
+    }
+
+    this.w.round_weights(this.format)
+  }
+
+  // GPU lanes share a shape and precision. Only samples, seeds and
+  // hyperparameters may vary. No optimizer steps run on this workspace.
+  selectLane(c: Config) {
+    if (this.c === c) return
+    this.c = c
+    this.train = data(c)
+    this.test = data(c, true)
+    this.w.precision(master(c.precision) ? 1 : c.precision === 'BF16 stochastic' ? 2 : 0, c.seed)
+  }
+
+  loadWeights({ buf }: State) {
+    for (const p of this.graph.params)
+      this.view(p).set(buf.subarray(p.offset, p.offset + p.rows * p.cols))
   }
   view(p: Tensor, k: BufferKind = BufferKind.Value, n = 1) {
     return new this.Array(
@@ -144,8 +166,8 @@ export class Machine {
       }
     }
   }
-  feed(points: Point[], ids?: number[]) {
-    const n = ids?.length ?? points.length
+  feed(points: readonly Point[], ids?: readonly number[], count = points.length) {
+    const n = ids?.length ?? count
     const x = this.view(this.graph.nodes[0], BufferKind.Value, n),
       y = this.view(this.graph.nodes[1], BufferKind.Value, n)
     for (let i = 0; i < n; i++) {
@@ -197,7 +219,8 @@ export class Machine {
       weight += this.w.sumsq(p.id, BufferKind.Value, 1)
     }
     const grad = Math.sqrt(layers.reduce((a, b) => a + b, 0))
-    return { t, loss, grad, layers: layers.map(Math.sqrt), weight: Math.sqrt(weight), stalled }
+    for (let i = 0; i < layers.length; i++) layers[i] = Math.sqrt(layers[i])
+    return { t, loss, grad, layers, weight: Math.sqrt(weight), stalled }
   }
   async extra(row: Pick<Row, 't'> & Partial<Row>, skipProbe = false, stats?: Profile, final = false) {
     const { c, graph } = this
@@ -224,9 +247,9 @@ export class Machine {
           gradFormat: 'FP32',
           record: 'Replay',
         })
-        engine.load(this.state(row.t))
+        for (const p of graph.params) engine.view(p).set(this.view(p))
       }
-      engine.feed(engine.train)
+      engine.feed(this.train, undefined, n)
       const ptr = engine.w.curvature(n, c.iters)
       const [lambda, residual, iters] = new Float64Array(engine.w.memory.buffer, ptr, 3)
       if (stats) {
@@ -236,54 +259,65 @@ export class Machine {
       Object.assign(row, { lambda, residual, iters, probePath: 'WASM' })
     }
   }
-  inspect(start: State, t: number, id: number, source: string, surface: boolean, edges: boolean): View {
-    this.load(start)
-    for (let i = start.t; i < t; i++) {
-      this.grad(i)
-      this.update(i)
+  advance(from: number, to: number) {
+    for (let t = from; t < to; t++) {
+      this.grad(t)
+      this.update(t)
     }
+  }
+
+  decisionSurface(t: number): Surface {
     const { c, graph } = this
     // Bound the cost of decision-boundary evaluation on very large graphs.
     const side = graph.count > 1e6 ? 18 : graph.count > 150000 ? 38 : graph.count > 20000 ? 64 : 104
-    let field
-    if (surface) {
-      field = new Float32Array(side * side)
-      for (let a = 0; a < field.length; a += 512) {
-        const n = Math.min(field.length - a, 512)
-        const x = this.view(graph.nodes[0], BufferKind.Value, n)
-        for (let i = 0; i < n; i++) {
-          x[2 * i] = 4.4 * (((a + i) % side) / (side - 1) - 0.5)
-          x[2 * i + 1] = 4.4 * (0.5 - Math.floor((a + i) / side) / (side - 1))
-        }
-        this.w.run(n, graph.output, 0)
-        const logits = this.view(graph.nodes[graph.output], BufferKind.Value, n)
-        for (let j = 0; j < n; j++) field[a + j] = 1 / (1 + Math.exp(-logits[j]))
+    const field = new Float32Array(side * side)
+    const chunk = Math.min(512, batchCapacity(c))
+    for (let a = 0; a < field.length; a += chunk) {
+      const n = Math.min(field.length - a, chunk)
+      const x = this.view(graph.nodes[0], BufferKind.Value, n)
+      for (let i = 0; i < n; i++) {
+        x[2 * i] = 4.4 * (((a + i) % side) / (side - 1) - 0.5)
+        x[2 * i + 1] = 4.4 * (0.5 - Math.floor((a + i) / side) / (side - 1))
       }
+      this.w.run(n, graph.output, 0)
+      const logits = this.view(graph.nodes[graph.output], BufferKind.Value, n)
+      for (let j = 0; j < n; j++) field[a + j] = 1 / (1 + Math.exp(-logits[j]))
     }
-    const loss = this.grad(t),
-      p = graph.nodes[id] ?? graph.nodes[0],
-      n = c.batch
-    const out: View = {
+    return { t, side, surface: field }
+  }
+
+  // The full forward/backward pass and graph norms are independent of the
+  // tensor selected in the inspector. Keep them until the cursor moves.
+  graphSummary(t: number) {
+    const n = this.c.batch
+    return {
       t,
-      surface: field,
-      side,
-      loss,
-      ids: batchIDs(c, t),
-      node: p.id,
-      v: this.view(p, BufferKind.Value, n).slice(),
-      g: this.view(p, BufferKind.Gradient, n).slice(),
-      stats: graph.nodes.map((q) => {
-        const len = this.view(q, BufferKind.Value, n).length
+      loss: this.grad(t),
+      ids: batchIDs(this.c, t),
+      stats: this.graph.nodes.map((q) => {
+        const len = q.rows * q.cols * (isBatched(q.op) ? n : 1)
         return {
           v: Math.sqrt(this.w.sumsq(q.id, BufferKind.Value, n) / len),
           g: Math.sqrt(this.w.sumsq(q.id, BufferKind.Gradient, n) / len),
         }
       }),
+    }
+  }
+
+  inspect(summary: ReturnType<Machine['graphSummary']>, id: number, source: string, from: number): View {
+    const { c, graph } = this
+    const n = c.batch
+    const p = graph.nodes[id] ?? graph.nodes[0]
+    const out: View = {
+      ...summary,
+      node: p.id,
+      v: this.view(p, BufferKind.Value, n).slice(),
+      g: this.view(p, BufferKind.Gradient, n).slice(),
       edges: [],
-      from: start.t,
+      from,
       source,
     }
-    if (edges && p.op === Op.MM) {
+    if (p.op === Op.MM) {
       const inputs = p.from.map((id) => this.view(graph.nodes[id], BufferKind.Value, n))
       if (inputs.reduce((a, b) => a + b.length, 0) <= 1e6) out.operands = inputs.map((x) => x.slice())
     }
@@ -292,17 +326,16 @@ export class Machine {
       out.m = this.view(p, BufferKind.Momentum).slice()
       out.s = this.view(p, BufferKind.SecondMoment).slice()
     }
-    if (edges)
-      for (const q of graph.nodes)
-        q.from.forEach((x, side) => {
-          if (x !== p.id) return
-          const ptr = this.w.edge(q.id, side, n)
-          out.edges.push({
-            id: q.id,
-            side,
-            value: new this.Array(this.w.memory.buffer, ptr, out.g.length).slice(),
-          })
+    for (const q of graph.nodes)
+      q.from.forEach((x, side) => {
+        if (x !== p.id) return
+        const ptr = this.w.edge(q.id, side, n)
+        out.edges.push({
+          id: q.id,
+          side,
+          value: new this.Array(this.w.memory.buffer, ptr, out.g.length).slice(),
         })
+      })
     return out
   }
 }

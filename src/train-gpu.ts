@@ -45,31 +45,32 @@ export async function trainGpu(
   const c = tasks[0].c,
     begin = performance.now(),
     path = 'WebGPU'
-  const machines = await Promise.all(tasks.map((r) => machine(r.c)))
-  const stats = profile(machines[0].graph, tasks.length, 1, reason, calibration)
-  const states = machines.map((m) => (start ? { t: start.t, buf: start.buf.slice() } : m.state(0)))
-  const engine = new GpuBatch(
-    context,
-    tasks.map((t) => t.c),
-    machines[0].graph,
-    states,
-  )
+  // The GPU owns all active states. One WASM graph suffices to initialize
+  // and validate lanes sequentially, even for large batches of models.
+  const m = await machine(c, start)
+  const graph = m.graph
+  const configs = tasks.map((task) => task.c)
+  const stats = profile(graph, tasks.length, 1, reason, calibration)
+  const states = configs.map((config, i) => {
+    if (start) return { t: start.t, buf: start.buf.slice() }
+    if (i) {
+      m.selectLane(config)
+      m.initializeWeights()
+    }
+    return m.state(0)
+  })
+  const engine = new GpuBatch(context, configs, graph, states)
   let t = states[0].t
-  const stride = c.record === 'Full' ? 1 : Math.max(8, interval(c, machines[0].graph))
-  const initial = states.slice()
+  const stride = c.record === 'Full' ? 1 : Math.max(8, interval(c, graph))
+  const initial = states.map((state, i) => (sweep && tasks[i].keep ? state : undefined))
   const history: Row[][] = tasks.map(() => []),
     failed = new Set<number>(),
     stalled = tasks.map(() => 0)
   let probe: Awaited<ReturnType<typeof createProbe>> | undefined
   try {
-    const budget = probeMemory(c, machines[0].graph)
+    const budget = probeMemory(c, graph)
     if (budget > 0 && budget * tasks.length <= limits.gpuProbe) {
-      probe = await createProbe(
-        context,
-        tasks.map((t) => t.c),
-        machines[0].graph,
-        engine.state,
-      )
+      probe = await createProbe(context, configs, graph, engine.state)
     }
     stats.setup = performance.now() - begin
     while (t <= c.steps) {
@@ -79,18 +80,21 @@ export async function trainGpu(
       const checkpoint = final || t % stride === 0 || t === (start?.t ?? 0)
       const wantProbe = c.probe && (final || t % c.probe === 0)
       let phase = performance.now()
-      const curvature = probe && wantProbe ? await probe.run(machines[0]) : undefined
+      const curvature = probe && wantProbe ? await probe.run(m) : undefined
       if (curvature) {
         stats.probePath = 'WebGPU'
         stats.probe += performance.now() - phase
       }
       const measurements: (Partial<Row> | undefined)[] = []
       const finalRows: Row[] = []
-      for (const [i, m] of machines.entries()) {
+      for (const [i, config] of configs.entries()) {
         if (failed.has(i)) continue
         if (final || t % c.valid === 0 || (c.probe && t % c.probe === 0)) {
           phase = performance.now()
-          if (final || t % c.valid === 0 || !probe) m.load(states[i])
+          if (final || t % c.valid === 0 || !probe) {
+            m.selectLane(config)
+            m.loadWeights(states[i])
+          }
           stats.record += performance.now() - phase
           phase = performance.now()
           const row = final ? (finalRows[i] = m.row(t, stalled[i])) : { t }
@@ -142,7 +146,7 @@ export async function trainGpu(
         const done = final || bad !== -1
         const record = sweep
           ? task.keep && done && bad === -1
-            ? [initial[i], states[i]]
+            ? [initial[i]!, states[i]]
             : []
           : checkpoint
             ? [states[i]]
@@ -171,6 +175,8 @@ export async function trainGpu(
       }
       if (final || failed.size === tasks.length) break
       t = end
+      // WebGPU readbacks already yield to the event loop. Check for pause
+      // without adding a timer between each submitted chunk.
       await yieldUI()
     }
   } finally {

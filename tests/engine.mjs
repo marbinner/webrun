@@ -82,7 +82,10 @@ try {
     const end = ref.state(ref.c.steps)
     assert.deepEqual(observed.state(ref.c.steps), end)
     assert.deepEqual(resumed.state(ref.c.steps), end)
-    ref.inspect(saved, ref.c.steps, 2, 'WASM', false, true)
+    ref.load(saved)
+    ref.advance(saved.t, ref.c.steps)
+    const summary = ref.graphSummary(ref.c.steps)
+    ref.inspect(summary, 2, 'WASM', saved.t)
     assert.deepEqual(ref.state(ref.c.steps), end)
   }
   const m = make()

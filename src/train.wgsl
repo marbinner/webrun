@@ -5,6 +5,7 @@ struct Command {
   inputs: u32, outputs: u32, x: u32, y: u32,
   param: u32, layer: u32, depth: u32, activation: u32,
   slot: u32, bf16: u32, adam: u32, loss: u32,
+  boundaries: array<vec4u, 5>,
 }
 
 struct Settings {
@@ -168,19 +169,25 @@ fn storeUpdate(lane:u32, k:u32, grad:f32) {
   );
 }
 
-// Each layer emits four scalars per run. A final reduction stores batch loss.
+// One workgroup per (layer, lane), plus one for the loss. The parameter
+// offsets include the end of the last layer. Reduction order stays unchanged.
+fn boundary(layer: u32) -> u32 {
+  return c.boundaries[layer / 4u][layer % 4u];
+}
 var<workgroup> tmp: array<vec4f, 128>;
 @compute @workgroup_size(128)
 fn reduce(@builtin(local_invocation_index) i: u32, @builtin(workgroup_id) group: vec3u) {
   let lane = group.z;
   var v = vec4f(0.);
-  if c.layer == c.depth {
+  let layer = group.x;
+  if layer == c.depth {
     for (var j = i; j < c.batch; j += 128u) {
       v.x += signal[feature(lane, j) + c.y] / f32(c.batch);
     }
   } else {
-    for (var k = i; k < (c.inputs + 1u) * c.outputs; k += 128u) {
-      v += scratch[lane * c.params + c.param + k];
+    let end = boundary(layer + 1u);
+    for (var k = boundary(layer) + i; k < end; k += 128u) {
+      v += scratch[lane * c.params + k];
     }
   }
 
@@ -191,7 +198,7 @@ fn reduce(@builtin(local_invocation_index) i: u32, @builtin(workgroup_id) group:
     workgroupBarrier();
   }
   if i == 0u {
-    metrics[(c.slot * c.lanes + lane) * (c.depth + 1u) + c.layer] = tmp[0];
+    metrics[(c.slot * c.lanes + lane) * (c.depth + 1u) + layer] = tmp[0];
   }
 }
 

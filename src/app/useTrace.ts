@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { type Run, configAt } from '../run'
 import type { Config } from '../config'
+import type { TraceRequest } from '../protocol'
 import { traceWorker } from '../workers'
 export type Metric = { name: string; expr: string }
 type Result = {
@@ -41,12 +42,25 @@ export function useTrace(r: Run | undefined, metrics: Metric[], stride: number, 
       groups.at(-1)!.steps.push(t)
       if (t === last) break
     }
+    const states = r.states
     const w = traceWorker()
     let next = 0,
       paint = 0
     function advance() {
-      const { from, steps, c } = groups[next]
-      w.postMessage({ c, formulas, state: r!.states[from], steps })
+      // Amortize message overhead for full traces. Send a large checkpoint
+      // alone and never combine segments from different training phases.
+      const { c } = groups[next]
+      const segments: TraceRequest['segments'] = []
+      let bytes = 0
+      while (next < groups.length && segments.length < 32) {
+        const group = groups[next]
+        const state = states[group.from]
+        bytes += state.buf.byteLength
+        if (group.c !== c || (segments.length && bytes > 2e6)) break
+        segments.push({ state, steps: group.steps })
+        next++
+      }
+      w.postMessage({ c, formulas, segments })
     }
     function fail(message: string) {
       set({ ...trace, error: message })
@@ -69,7 +83,6 @@ export function useTrace(r: Run | undefined, metrics: Metric[], stride: number, 
           }
         }
       }
-      next++
       trace.percent = (100 * next) / groups.length
       if (next === groups.length) {
         memo.set(r, { key, trace })

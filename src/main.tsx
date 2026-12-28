@@ -261,7 +261,7 @@ function App() {
       )
     }
   }, [])
-  const { view, fork, clearView } = useInspection({
+  const { view, surface, setSurfaceVisible, fork, clearView } = useInspection({
     run,
     t,
     node,
@@ -483,7 +483,15 @@ function App() {
                 open={() => setModal('Graph builder')}
               />
             ) : (
-              <Dashboard key={active} run={run} other={other} t={t} select={go} view={view} />
+              <Dashboard
+                key={active}
+                run={run}
+                other={other}
+                t={t}
+                select={go}
+                view={surface}
+                onVisibility={setSurfaceVisible}
+              />
             )}
             <Timeline t={t} max={max} select={go} playing={playing} toggle={() => play((v) => !v)} />
           </main>

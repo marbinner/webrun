@@ -26,6 +26,12 @@ async function yieldUI() {
   while (paused) await wait(35)
 }
 const runtime = { send, yieldUI, stopping: () => stopping }
+const gpuRuntime = {
+  ...runtime,
+  yieldUI: async () => {
+    while (paused) await wait(35)
+  },
+}
 type Lane = Client<LaneRequest, LaneEvent>
 const children = new Set<Lane>()
 async function pool(
@@ -35,41 +41,49 @@ async function pool(
   calibration?: Profile['calibration'],
 ) {
   const active = new Set<number>()
+  // Keep workers and their compiled WASM modules warm across shape groups.
+  // Each run still has its own memory and optimizer state.
+  const idle = [...children]
   async function lane() {
-    let child: Lane
-    try {
-      child = new Worker(new URL('./lane.ts', import.meta.url), { type: 'module' })
-    } catch {
-      return
-    }
-    children.add(child)
-    try {
-      while (tasks.length) {
-        if (paused) await yieldUI()
-        const task = tasks.shift()
-        if (!task) return
-        active.add(task.id)
-        send({ type: 'active', ids: [...active] })
-        const completed = await new Promise<boolean>((done) => {
-          child.onmessage = ({ data }) => {
-            if (data.type === 'ready') done(true)
-            else send(data)
-          }
-          child.onerror = (e) => {
-            e.preventDefault()
-            done(false)
-          }
-          child.postMessage({ type: 'run', task, threads, reason, calibration })
-        })
-        active.delete(task.id)
-        if (!completed) {
-          tasks.unshift(task)
-          return
-        }
+    let child = idle.pop()
+    if (!child) {
+      try {
+        child = new Worker(new URL('./lane.ts', import.meta.url), { type: 'module' })
+      } catch {
+        return
       }
-    } finally {
-      child.terminate()
-      children.delete(child)
+      children.add(child)
+    }
+    const runner = child
+    while (tasks.length) {
+      if (paused) await yieldUI()
+      const task = tasks.shift()
+      if (!task) return
+      active.add(task.id)
+      send({ type: 'active', ids: [...active] })
+      const completed = await new Promise<boolean>((done) => {
+        runner.onmessage = ({ data }) => {
+          if (data.type === 'ready') done(true)
+          else if (data.type === 'progress')
+            send(
+              data,
+              data.states.map((s) => s.buf.buffer as ArrayBuffer),
+            )
+          else send(data)
+        }
+        runner.onerror = (e) => {
+          e.preventDefault()
+          done(false)
+        }
+        runner.postMessage({ type: 'run', task, threads, reason, calibration })
+      })
+      active.delete(task.id)
+      if (!completed) {
+        runner.terminate()
+        children.delete(runner)
+        tasks.unshift(task)
+        return
+      }
     }
   }
   await Promise.all(Array.from({ length: threads }, lane))
@@ -82,6 +96,8 @@ async function execute(list: Task[], sweep: boolean, start?: State) {
         max = Math.min(
           laneLimit(c, g),
           Math.max(1, Math.floor(limits.gpuProbe / Math.max(1, probeMemory(c, g)))),
+          // Keep a conservative cap on simultaneous readbacks and device
+          // allocations, even though validation shares one WASM workspace.
           Math.max(1, Math.floor(memoryBudget() / (g.bytes + g.probeBytes + 1e6))),
         )
       const possible = compatible(c) && max > 0
@@ -140,7 +156,7 @@ async function execute(list: Task[], sweep: boolean, start?: State) {
         reason = 'Nested workers unavailable'
       }
       while (tasks.length) {
-        await yieldUI()
+        if (paused || !desired || !context) await yieldUI()
         if (c.backend === 'WebGPU' && !context) throw Error('WebGPU device was lost.')
         // Device loss can fire during an await. Choose the backend and dequeue
         // its matching batch size together so a CPU pass cannot drop GPU lanes.
@@ -149,7 +165,7 @@ async function execute(list: Task[], sweep: boolean, start?: State) {
         send({ type: 'active', ids: group.map((t) => t.id) })
         try {
           const options = { sweep, reason, start, calibration, threads: 1 }
-          if (gpuContext) await trainGpu(gpuContext, group, options, runtime)
+          if (gpuContext) await trainGpu(gpuContext, group, options, gpuRuntime)
           else await cpu(group[0], options, runtime)
         } catch (e) {
           if (gpuContext && c.backend === 'Auto') {
@@ -193,6 +209,8 @@ self.onmessage = async ({ data: d }: MessageEvent<TrainingRequest>) => {
   } catch (error) {
     send({ type: 'error', ids: d.list.map((r) => r.id), message: String(error) })
   } finally {
+    for (const child of children) child.terminate()
+    children.clear()
     send({ type: 'end' })
   }
 }

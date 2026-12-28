@@ -55,7 +55,7 @@ test includes FP32, stochastic BF16 and BF16 with an FP32 master copy.
 
 ## Timing experiments
 
-The following measurements used Chrome 159 on Linux with an Intel Meteor
+The following historical measurements used Chrome 159 on Linux with an Intel Meteor
 Lake GPU. The [benchmark](../tests/benchmark.mjs) runs the packaged training
 worker twice, first without curvature, then with it. Times include worker
 startup, model setup, training, validation and result transfers. They exclude
@@ -83,6 +83,55 @@ Set `BACKEND=WASM` to measure CPU execution. The UI's per-run profile starts
 with graph setup after device selection and calibration. GPU lanes share wall
 time. Worker pauses count toward wall time. The standalone browser benchmark
 reports elapsed time including startup for each device and probe setting.
+
+## Compare builds
+
+Use [the comparison script](../tests/compare.mjs) with two production builds.
+Save the original build directory before editing the source, then rerun the
+build on the new version. Each directory serves its own WASM module.
+
+```sh
+npm run build
+baseline=$(mktemp -d)
+cp -a dist/. "$baseline/"
+# After the change
+npm run build
+WEBRUN_BASELINE="$baseline" WEBRUN_VULKAN=1 node tests/compare.mjs
+WEBRUN_DIST="$baseline" node tests/interaction.mjs
+node tests/interaction.mjs
+```
+
+The script alternates build order across four rounds. Each timed sweep starts
+a fresh worker and runs 96 eight-update MLPs. It uses two hidden layers,
+widths 16 and 96, three datasets, FP32 and BF16 weights, 64 examples and
+batches of 32. Curvature uses 32 samples and four Lanczos iterations every
+four steps when enabled. The script compares all recorded rows within each
+backend, including loss, gradients, validation and curvature.
+
+The [interaction check](../tests/interaction.mjs) moves the pointer over
+a chart in a 10,000-step run. It measures the time to update the displayed
+step in the DOM for 40 moves after five warmups. It excludes display scanout.
+
+### Measured changes
+
+These [individual timings](../benchmarks/efficiency.json) compare the optimized
+build with `61d63d0` on an Intel Core Ultra 5 135U with integrated graphics,
+Chrome 159 and Linux. Each time is the median wall time for one 96-run
+sweep, including worker startup and transfers. All recorded rows matched
+exactly between builds on the same backend.
+
+| Backend | Hessian probes | Previous | Optimized | Less time |
+| --- | --- | ---: | ---: | ---: |
+| WASM | Off | 2,176 ms | 1,144 ms | 47% |
+| WASM | Every 4 steps | 2,374 ms | 1,622 ms | 32% |
+| WebGPU | Off | 2,050 ms | 1,708 ms | 17% |
+| WebGPU | Every 4 steps | 3,425 ms | 2,730 ms | 20% |
+
+Chart hover latency fell from 32.7 to 8.3 ms at the median. A second pass
+with reversed build order measured 23.3 and 7.3 ms. Background load varied
+during the tests. Timings on other devices and workloads can differ. A trial
+with more concurrent GPU lanes showed highly variable performance under
+load, so the production build retains the existing concurrency limit.
 
 ## Weight storage experiment
 

@@ -45,6 +45,19 @@ function value(r: Run, score: string) {
       return m.val
   }
 }
+// Configs never change after launch. Pair keys can be shared across every
+// sweep refresh without serializing the full graph and optimizer each time.
+const pairKeys = new WeakMap<Config, string>()
+function pairKey(c: Config) {
+  let key = pairKeys.get(c)
+  if (!key) {
+    const { precision: _, ...other } = c
+    key = JSON.stringify(other)
+    pairKeys.set(c, key)
+  }
+  return key
+}
+
 export function summarize(rs: Run[], score: string, profile: string) {
   const vals: number[] = []
   let incompletePairs = 0,
@@ -53,10 +66,9 @@ export function summarize(rs: Run[], score: string, profile: string) {
     const pairs = new Map<string, Record<string, Run>>()
     for (const r of rs) {
       if (r.c.precision !== profile && r.c.precision !== 'FP32') continue
-      const { precision, ...other } = r.c,
-        key = JSON.stringify(other)
+      const key = pairKey(r.c)
       const entry = pairs.get(key) ?? {}
-      entry[precision] = r
+      entry[r.c.precision] = r
       pairs.set(key, entry)
     }
     for (const pair of pairs.values()) {

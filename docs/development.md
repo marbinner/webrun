@@ -31,6 +31,14 @@ Start with the [local setup](../README.md#develop-locally). The browser runs the
 - Training and curvature kernels share the first twelve command words. Both curvature paths use the [same Ritz residual and stopping rule](../engine/src/curve.rs).
 - A new configuration field that changes graph shape, kernel layout or evaluation cadence can affect both `estimateSweep` and `groupTasks`. Include test cases where only that field differs.
 
+## Performance-sensitive code
+
+- The WASM backward pass reuses exact activation outputs. If an activation was rounded, differentiate from the original input. Keep each dot product in its original accumulation order when changing the matrix loops.
+- [GPU training](../src/train-gpu.ts) reuses a single WASM graph to initialize and validate compatible lanes. Only GPU buffers hold the active optimizer states. Any new option that changes the graph or precision must be part of the batch key. The final training command includes layer offsets for one reduction dispatch per step.
+- [Dataset caching](../src/data.ts) assumes sample arrays are read-only. Include every new sampling option in the cache key. The model seed affects the batch order separately.
+- [Inspection](../src/inspect.ts) keeps one source checkpoint. Forward scrubbing reuses replayed updates. Rewind reloads the source state. Replacing a checkpoint or crossing a training phase sends fresh state. Computing a decision surface invalidates the tensor summary.
+- Charts cache complete paths separately from the focus marker. Append rows in order and replace the rows array when changing existing points. The dashboard uses both identity and length to detect new data.
+
 ## Checks
 
 Run `npm run check` for formatting, TypeScript and Rust lint checks. Run `node tests/domain.mjs` for sweep planning and run history without a browser. Run `npm test` for the production build, numerical references and browser checks. The [extended checks](../README.md#verify-and-publish) exercise a real GPU and the full sweep matrix.

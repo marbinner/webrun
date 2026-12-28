@@ -1,11 +1,16 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { ChevronLeft, ChevronRight, Pause, Play, SkipBack, SkipForward } from 'lucide-react'
 import { Board } from '../board'
 import { lrAt } from '../config'
-import { type View } from '../engine'
+import { type Surface } from '../engine'
 import { fmt } from '../format'
 import { Plot, Boundary, getSeries, amber, mint, purple, palette, Pick, Options } from '../plots'
 import { type Run, runName, last, configAt } from '../run'
+
+function latestMeasurement(rows: Run['rows'], t: number, key: 'acc' | 'lambda') {
+  for (let i = Math.min(t, rows.length - 1); i >= 0; i--)
+    if (rows[i].t <= t && rows[i][key] != null) return rows[i]
+}
 
 export function Dashboard({
   run: r,
@@ -13,12 +18,14 @@ export function Dashboard({
   t,
   select,
   view,
+  onVisibility,
 }: {
   run: Run
   other?: Run
   t: number
   select: (i: number) => void
-  view?: View
+  view?: Surface
+  onVisibility: (visible: boolean) => void
 }) {
   const [hover, onHover] = useState<number>(),
     [gradient, setGrad] = useState('Global'),
@@ -33,67 +40,34 @@ export function Dashboard({
     hover,
     onHover,
   }
-  let valid = rows.findLast((l) => l.t <= t && l.acc != null),
-    probe = rows.findLast((l) => l.t <= t && l.lambda != null)
-  const layers = rows[0]?.layers.length ?? 0
-  const idx = Number(gradient.split(' ')[1]) - 1
-  const gkey = Number.isInteger(idx) && idx < layers ? idx : 'grad'
-  const lkey =
-    loss === 'Accuracy'
-      ? 'acc'
-      : loss === 'Weight norm'
-        ? 'weight'
-        : loss === 'Stalled updates'
-          ? 'stalled'
-          : 'loss'
-  const compare = (
-    k: 'loss' | 'grad' | 'lambda' | 'weight' | 'stalled' | 'acc' | number,
-    color: string,
-  ) => (other ? [getSeries(other.rows, k, runName(other.id), color, true)] : [])
-  const grads =
-    gradient === 'By layer' && !other
-      ? Array.from({ length: layers }, (_, i) =>
-          getSeries(rows, i, 'L' + (i + 1), palette[i % palette.length]),
-        )
-      : [
-          getSeries(rows, gkey, other ? runName(r.id) : gkey === 'grad' ? 'Global' : gradient, mint),
-          ...compare(gkey, purple),
-        ]
-  const showRef =
-    c.optimizer === 'SGD' && !c.momentum && c.batch === c.size && c.schedule === 'Constant' && !c.decay
-  const curve = [
-    getSeries(rows, 'lambda', other ? runName(r.id) : 'λmax', amber),
-    ...compare('lambda', purple),
-  ]
-  if (showRef && curvature === 'With 2/η')
-    curve.push({ name: '2/η', color: mint, ys: rows.map(() => 2 / c.lr), dash: true })
-  type Signal = (row: Run['rows'][number], run: Run) => number | undefined
-  function standard(
-    id: string,
-    title: string,
-    label: string,
-    info: string,
-    read: Signal,
-    color: string,
-  ) {
-    const line = (q: Run) => ({
-      name: other ? runName(q.id) : label,
-      ys: q.rows.map((m) => read(m, q)),
-      color: q === r ? color : color === purple ? mint : purple,
-      dash: q !== r,
-    })
-    return {
-      id,
-      content: (
-        <Plot {...props} title={title} info={info} series={[line(r), ...(other ? [line(other)] : [])]} />
-      ),
-    }
-  }
+  const valid = latestMeasurement(rows, t, 'acc')
+  const probe = latestMeasurement(rows, t, 'lambda')
+  // Rows append in place during training. Cursor movement and inspection
+  // responses should only update the markers, never rebuild all the series.
+  const { layers, objective, grads, showRef, curve, standard } = useMemo(
+    () => dashboardSeries(r, other, gradient, loss, curvature),
+    [
+      r,
+      rows,
+      rows.length,
+      r.cancelled,
+      other,
+      other?.rows,
+      other?.rows.length,
+      other?.cancelled,
+      gradient,
+      loss,
+      curvature,
+    ],
+  )
   return (
     <Board
       name="dashboard"
       items={[
-        { id: 'boundary', content: <Boundary c={c} acc={valid?.acc} view={view} /> },
+        {
+          id: 'boundary',
+          content: <Boundary onVisibility={onVisibility} c={c} acc={valid?.acc} view={view} />,
+        },
         {
           id: 'objective',
           content: (
@@ -115,25 +89,7 @@ export function Dashboard({
                   select={setLoss}
                 />
               }
-              series={[
-                getSeries(
-                  rows,
-                  lkey,
-                  other
-                    ? runName(r.id)
-                    : lkey === 'loss'
-                      ? 'Train'
-                      : lkey === 'acc'
-                        ? 'Validation'
-                        : loss,
-                  purple,
-                ),
-                ...(other
-                  ? compare(lkey, mint)
-                  : lkey === 'loss'
-                    ? [getSeries(rows, 'val', 'Validation', mint)]
-                    : []),
-              ]}
+              series={objective}
             />
           ),
         },
@@ -198,59 +154,140 @@ export function Dashboard({
             />
           ),
         },
-        standard(
-          'accuracy',
-          'Validation accuracy',
-          'Correct (%)',
-          'Percentage of held-out examples classified correctly with a zero logit threshold.',
-          (m) => (m.acc == null ? undefined : 100 * m.acc),
-          mint,
-        ),
-        standard(
-          'weight',
-          'Parameter norm',
-          '‖θ‖₂',
-          'L2 norm of all stored weights and biases, including any rounding.',
-          (m) => m.weight,
-          purple,
-        ),
-        standard(
-          'rate',
-          'Learning rate',
-          'η',
-          'The rate used for the update starting at this step. The last point is the last applied rate.',
-          (m, q) =>
-            m.t < (q.cancelled ? last(q) : q.c.steps) ? lrAt(configAt(q, m.t), m.t) : undefined,
-          palette[4],
-        ),
-        standard(
-          'ratio',
-          'Relative gradient',
-          '‖g‖₂ / ‖θ‖₂',
-          'Global raw gradient norm divided by the parameter norm. Zero denominators are skipped.',
-          (m) => (m.weight ? m.grad / m.weight : undefined),
-          mint,
-        ),
-        standard(
-          'stalled',
-          'Stalled updates',
-          'Unchanged (%)',
-          'Share of nonzero changes that did not change the stored parameter on the preceding update. Master weights may still move.',
-          (m) => (m.t ? 100 * m.stalled : undefined),
-          amber,
-        ),
-        standard(
-          'residual',
-          'Lanczos residual',
-          'Residual',
-          'Residual norm of the leading Ritz pair. A smaller value indicates a better resolved eigenpair. Enable curvature in Recording to measure it.',
-          (m) => m.residual,
-          palette[3],
-        ),
+        ...standard.map(({ id, ...plot }) => ({ id, content: <Plot {...props} {...plot} /> })),
       ]}
     />
   )
 }
+function dashboardSeries(
+  r: Run,
+  other: Run | undefined,
+  gradient: string,
+  loss: string,
+  curvature: string,
+) {
+  const { c, rows } = r
+  const layers = rows[0]?.layers.length ?? 0
+  const idx = Number(gradient.split(' ')[1]) - 1
+  const gkey = Number.isInteger(idx) && idx < layers ? idx : 'grad'
+  const lkey =
+    loss === 'Accuracy'
+      ? 'acc'
+      : loss === 'Weight norm'
+        ? 'weight'
+        : loss === 'Stalled updates'
+          ? 'stalled'
+          : 'loss'
+  const compare = (
+    k: 'loss' | 'grad' | 'lambda' | 'weight' | 'stalled' | 'acc' | number,
+    color: string,
+  ) => (other ? [getSeries(other.rows, k, runName(other.id), color, true)] : [])
+  const grads =
+    gradient === 'By layer' && !other
+      ? Array.from({ length: layers }, (_, i) =>
+          getSeries(rows, i, 'L' + (i + 1), palette[i % palette.length]),
+        )
+      : [
+          getSeries(rows, gkey, other ? runName(r.id) : gkey === 'grad' ? 'Global' : gradient, mint),
+          ...compare(gkey, purple),
+        ]
+  const showRef =
+    c.optimizer === 'SGD' && !c.momentum && c.batch === c.size && c.schedule === 'Constant' && !c.decay
+  const curve = [
+    getSeries(rows, 'lambda', other ? runName(r.id) : 'λmax', amber),
+    ...compare('lambda', purple),
+  ]
+  if (showRef && curvature === 'With 2/η')
+    curve.push({ name: '2/η', color: mint, ys: rows.map(() => 2 / c.lr), dash: true })
+  type Signal = (row: Run['rows'][number], run: Run) => number | undefined
+  function standard(
+    id: string,
+    title: string,
+    label: string,
+    info: string,
+    read: Signal,
+    color: string,
+  ) {
+    const line = (q: Run) => ({
+      name: other ? runName(q.id) : label,
+      ys: q.rows.map((m) => read(m, q)),
+      color: q === r ? color : color === purple ? mint : purple,
+      dash: q !== r,
+    })
+    return { id, title, info, series: [line(r), ...(other ? [line(other)] : [])] }
+  }
+  const objective = [
+    getSeries(
+      rows,
+      lkey,
+      other ? runName(r.id) : lkey === 'loss' ? 'Train' : lkey === 'acc' ? 'Validation' : loss,
+      purple,
+    ),
+    ...(other
+      ? compare(lkey, mint)
+      : lkey === 'loss'
+        ? [getSeries(rows, 'val', 'Validation', mint)]
+        : []),
+  ]
+  return {
+    layers,
+    objective,
+    grads,
+    showRef,
+    curve,
+    standard: [
+      standard(
+        'accuracy',
+        'Validation accuracy',
+        'Correct (%)',
+        'Percentage of held-out examples classified correctly with a zero logit threshold.',
+        (m) => (m.acc == null ? undefined : 100 * m.acc),
+        mint,
+      ),
+      standard(
+        'weight',
+        'Parameter norm',
+        '‖θ‖₂',
+        'L2 norm of all stored weights and biases, including any rounding.',
+        (m) => m.weight,
+        purple,
+      ),
+      standard(
+        'rate',
+        'Learning rate',
+        'η',
+        'The rate used for the update starting at this step. The last point is the last applied rate.',
+        (m, q) => (m.t < (q.cancelled ? last(q) : q.c.steps) ? lrAt(configAt(q, m.t), m.t) : undefined),
+        palette[4],
+      ),
+      standard(
+        'ratio',
+        'Relative gradient',
+        '‖g‖₂ / ‖θ‖₂',
+        'Global raw gradient norm divided by the parameter norm. Zero denominators are skipped.',
+        (m) => (m.weight ? m.grad / m.weight : undefined),
+        mint,
+      ),
+      standard(
+        'stalled',
+        'Stalled updates',
+        'Unchanged (%)',
+        'Share of nonzero changes that did not change the stored parameter on the preceding update. Master weights may still move.',
+        (m) => (m.t ? 100 * m.stalled : undefined),
+        amber,
+      ),
+      standard(
+        'residual',
+        'Lanczos residual',
+        'Residual',
+        'Residual norm of the leading Ritz pair. A smaller value indicates a better resolved eigenpair. Enable curvature in Recording to measure it.',
+        (m) => m.residual,
+        palette[3],
+      ),
+    ],
+  }
+}
+
 export function Timeline({
   t,
   max,

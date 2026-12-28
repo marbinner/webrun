@@ -1,3 +1,4 @@
+import { checkReplay } from './replay.mjs'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
@@ -304,6 +305,7 @@ try {
     iters: 5,
     valid: 6,
   }
+  await checkReplay(p, tiny)
   const list = ['MLP', 'Residual', 'Linear', 'Deep linear', 'CNN', 'Transformer', 'Custom'].map(
     (model) => ({ ...tiny, model }),
   )
@@ -466,6 +468,28 @@ try {
       }
     }
     assert.deepEqual(separate[0], gpuRows[0])
+    // A single WASM validation workspace services unlike GPU lanes.
+    // Changing datasets, initialization and seeds must not leak between lanes.
+    const mixed = [
+      { ...tiny, model: 'Linear', depth: 1, dataset: 'Teacher', seed: 11 },
+      { ...tiny, model: 'Linear', depth: 1, dataset: 'Spirals', dataSeed: 71, seed: 19, init: 'Normal' },
+      { ...tiny, depth: 16, width: 4, seed: 4, probe: 0 },
+      { ...tiny, depth: 2, width: 9, seed: 5, precision: 'BF16 + master', probeFormat: 'FP64' },
+      {
+        ...tiny,
+        depth: 2,
+        width: 9,
+        seed: 9,
+        dataset: 'XOR',
+        precision: 'BF16 + master',
+        probeFormat: 'FP64',
+      },
+    ].map((c) => ({ ...c, backend: 'WebGPU', steps: 3 }))
+    const batch = await run(mixed)
+    for (const [i, c] of mixed.entries()) {
+      const [solo] = await run([c])
+      assert.deepEqual(batch[i], solo)
+    }
     const long = [
       {
         ...tiny,

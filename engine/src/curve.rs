@@ -7,7 +7,8 @@ impl<T: Real> Graph<T> {
     pub fn lifted(&self, batch: usize) -> Graph<Dual<T>> {
         let mut graph = Graph::<Dual<T>>::default();
         for (i, &node) in self.nodes.iter().enumerate() {
-            graph.add(node, batch);
+            // The probe never performs an optimizer update.
+            graph.allocate(node, batch, false);
             if node.op <= PARAM {
                 for (x, y) in self.v[i].iter().zip(&mut graph.v[i]) {
                     y.0 = *x;
