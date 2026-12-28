@@ -55,7 +55,15 @@ pub extern "C" fn precision(mode: u32, seed: u32) {
     });
 }
 #[no_mangle]
-pub extern "C" fn node(op: u32, a: usize, b: usize, rows: usize, cols: usize, batch: usize) {
+pub extern "C" fn node(
+    op: u32,
+    a: usize,
+    b: usize,
+    rows: usize,
+    cols: usize,
+    batch: usize,
+    row_index: usize,
+) {
     using!(
         g,
         g.add(
@@ -65,6 +73,7 @@ pub extern "C" fn node(op: u32, a: usize, b: usize, rows: usize, cols: usize, ba
                 b,
                 rows,
                 cols,
+                row_index,
                 dip: [0.; 3],
             },
             batch

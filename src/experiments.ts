@@ -341,6 +341,56 @@ export const dipExperiment: Experiment = {
   tensor: 'Gaussian Dip',
 }
 
+export const bandRnn: Experiment = {
+  title: 'Band 0.75 · RNN',
+  topic: 'Signal flow',
+  question: 'How much of a signal survives repeated activation?',
+  watch:
+    'Move the initial state across ±0.75 in the scalar example. Then inspect R1 in Graph as the RNN reads MNIST one row at a time. Compare Band and tanh on 7 and 14 rows in the sweep.',
+  config: setup({
+    model: 'RNN',
+    dataset: 'MNIST',
+    resolution: 'Quarter',
+    noise: 0,
+    activation: 'Band 0.75',
+    backend: 'WASM',
+    depth: 1,
+    width: 32,
+    size: 512,
+    lr: 0.004,
+    steps: 200,
+    valid: 10,
+    probe: 0,
+  }),
+  axes: { resolution: ['Quarter', 'Half'], activation: ['Band 0.75', 'Tanh'], seed },
+  score: 'Accuracy',
+  tensor: 'R1',
+}
+
+export const bandMlp: Experiment = {
+  title: 'Band 0.75 · MLP',
+  topic: 'Signal flow',
+  question: 'Can a network with a linear interval learn a curved boundary?',
+  watch:
+    'Move the input past ±0.75 to see where the activation bends. Scrub the training timeline to see the boundary take shape. Compare validation accuracy at two depths with the same seeds.',
+  config: setup({
+    dataset: 'Spirals',
+    noise: 0.1,
+    activation: 'Band 0.75',
+    backend: 'WASM',
+    depth: 4,
+    width: 32,
+    size: 512,
+    lr: 0.004,
+    steps: 200,
+    valid: 10,
+    probe: 40,
+  }),
+  axes: { depth: [2, 4], activation: ['Band 0.75', 'Tanh'], seed },
+  score: 'Accuracy',
+  tensor: 'Band 0.75',
+}
+
 export const experiments: Experiment[] = [
   {
     title: 'Two moons · MLP',
@@ -490,6 +540,8 @@ export const experiments: Experiment[] = [
     tensor: 'W1',
   },
   dipExperiment,
+  bandRnn,
+  bandMlp,
   ...imagePresets,
   {
     title: 'Edge of stability',

@@ -22,6 +22,7 @@ export function operation(g: Graph, p: Tensor) {
     case Op.INPUT:
       return p.id === 0 ? 'Input features' : 'Target labels'
     case Op.PARAM:
+      if (p.name.startsWith('R')) return 'Recurrent matrix'
       return p.name.startsWith('W')
         ? 'Weight matrix'
         : p.name.startsWith('b')
@@ -49,6 +50,8 @@ export function operation(g: Graph, p: Tensor) {
 }
 
 type Layer = {
+  start: Tensor
+  steps?: number
   input: number
   output: number
   parameters: number
@@ -58,10 +61,29 @@ type Layer = {
 
 // Group only the affine map and its immediate activation. Residual merges,
 // pooling and attention remain explicit, even in the layer overview.
-function affineLayers(g: Graph) {
+function affineLayers(g: Graph, summary: boolean) {
   const layers = new Map<number, Layer>()
   const uses = new Uint16Array(g.nodes.length)
   for (const t of g.nodes) for (const id of t.from) uses[id]++
+  // A recurrent layer owns one set of weights across the unrolled sequence.
+  // In the overview fold the input slices into its first projection as well.
+  const frames = g.nodes.filter((p) => p.op === Op.ROW)
+  for (const matrix of g.params) {
+    if (matrix.name !== 'R' + matrix.layer) continue
+    const members = g.nodes.filter((p) => p.layer === matrix.layer)
+    const [w, b] = members
+    const layer = {
+      start: members[3],
+      steps: frames.length,
+      input: w.rows,
+      output: w.cols,
+      parameters: w.rows * w.cols + b.cols + matrix.rows * matrix.cols,
+      members,
+      name: ops[members.at(-1)!.op],
+    }
+    if (summary && matrix.layer === 1) members.unshift(...frames)
+    for (const t of members) layers.set(t.id, layer)
+  }
   for (const mm of g.nodes) {
     if (mm.op !== Op.MM) continue
     const w = g.nodes[mm.from[1]],
@@ -87,6 +109,7 @@ function affineLayers(g: Graph) {
     )
       members.push(next)
     const layer = {
+      start: mm,
       input: w.rows,
       output: w.cols,
       parameters: w.rows * w.cols + bias.cols,
@@ -111,7 +134,7 @@ type Wire = { from: number; to: number; path: string; skip: boolean }
 // Use the compiler's topological order. Operands enter from the left, the
 // forward pass runs down the middle and short unary operations sit on the right.
 export function graphLayout(g: Graph, summary: boolean, narrow: boolean) {
-  const { layers, uses } = affineLayers(g)
+  const { layers, uses } = affineLayers(g, summary)
   const cards: Card[] = [],
     bands: Band[] = [],
     wires: Wire[] = []
@@ -132,9 +155,9 @@ export function graphLayout(g: Graph, summary: boolean, narrow: boolean) {
   let bottom = 0,
     layerBottom = -1
   for (const p of g.nodes) {
-    if (side(p) || byId.has(p.id)) continue
+    if (side(p) || byId.has(p.id) || (summary && p.op === Op.ROW)) continue
     const layer = layers.get(p.id)
-    const first = layer && p.op === Op.MM
+    const first = layer?.start === p
     const prev = cards.at(-1)
     const inline =
       !narrow &&
@@ -144,6 +167,7 @@ export function graphLayout(g: Graph, summary: boolean, narrow: boolean) {
       p.id !== g.objectiveStart &&
       p.from[0] === prev.tensor.id &&
       uses[prev.tensor.id] === 1 &&
+      !layer?.steps &&
       (!summary || !layer) &&
       (nonlinear.has(p.op) || p.op === Op.ID || p.op === Op.MEAN)
     if (inline) {
@@ -154,7 +178,13 @@ export function graphLayout(g: Graph, summary: boolean, narrow: boolean) {
     const y = bottom ? bottom + gap : 16
     bottom = y + cardHeight
     if (layer && first) {
-      const count = summary ? 1 : narrow && layer.members.length === 5 ? 3 : 2
+      const count = summary
+        ? 1
+        : layer.steps
+          ? layer.members.length - 3
+          : narrow && layer.members.length === 5
+            ? 3
+            : 2
       layerBottom = y + count * cardHeight + (count - 1) * rowGap
       bands.push({
         layer: p.layer,
@@ -163,7 +193,11 @@ export function graphLayout(g: Graph, summary: boolean, narrow: boolean) {
         caption:
           'Layer ' +
           p.layer +
-          (summary && layer.members.length === 5 ? ' · ' + layer.name.replace(/ \d+$/, '') : ''),
+          (layer.steps
+            ? ' · RNN × ' + layer.steps
+            : summary && layer.members.length === 5
+              ? ' · ' + layer.name.replace(/ \d+$/, '')
+              : ''),
         detail:
           layer.input +
           ' → ' +

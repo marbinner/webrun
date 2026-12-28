@@ -15,6 +15,7 @@ export async function checkStudies(server, make, experiments) {
   for (const [model, loss, dataset] of [
     ['MLP', 'Half-squared', 'CIFAR-10'],
     ['CNN', 'Cross-entropy', 'MNIST'],
+    ['RNN', 'Cross-entropy', 'MNIST'],
     ['Transformer', 'MSE', 'Fashion-MNIST'],
   ]) {
     const m = make({
@@ -22,9 +23,9 @@ export async function checkStudies(server, make, experiments) {
       resolution: 'Quarter',
       size: 32,
       batch: 32,
-      activation: 'GELU',
+      activation: model === 'RNN' ? 'Band 0.75' : 'GELU',
       precision: 'FP64',
-      depth: 1,
+      depth: model === 'RNN' ? 2 : 1,
       model,
       loss,
     })

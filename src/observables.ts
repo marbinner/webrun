@@ -9,7 +9,7 @@ import { master, storedAs } from './config'
 type Expr = { key: string; args: Expr[] }
 type Value = number | Floats
 export const symbolFor = (p: Tensor) =>
-  p.op === Op.PARAM && /^[Wb]\d+$/.test(p.name) ? p.name : 'T' + p.id
+  p.op === Op.PARAM && /^[WRb]\d+$/.test(p.name) ? p.name : 'T' + p.id
 const unary = [
   'grad',
   'momentum',

@@ -26,7 +26,7 @@ import { type Config, base, checked, limits } from './config'
 import { ContinueTraining } from './continue'
 import { Controls, Fork } from './controls'
 import { type State } from './engine'
-import { type Experiment, dipExperiment, presetFor } from './experiments'
+import { type Experiment, dipExperiment, bandMlp, bandRnn, presetFor } from './experiments'
 import { compact, elapsed } from './format'
 import { compile, validate } from './graph'
 import { Inspector } from './inspector'
@@ -54,10 +54,15 @@ const RunSetup = lazy(() => import('./setup'))
 const ExperimentLibrary = lazy(() => import('./ExperimentLibrary'))
 const Dock = lazy(async () => ({ default: (await import('./setup')).Dock }))
 
-const dipHash = 'gaussian-dip'
+const showcases = new Map([
+  ['gaussian-dip', dipExperiment],
+  ['band-rnn', bandRnn],
+  ['band-mlp', bandMlp],
+])
 function initial() {
   const hash = location.hash.slice(1)
-  if (hash === dipHash) return dipExperiment.config
+  const showcase = showcases.get(hash)
+  if (showcase) return showcase.config
   if (hash)
     try {
       const c = checked(JSON.parse(decodeURIComponent(hash)))
@@ -303,7 +308,7 @@ function App() {
       .then((a) => setGPU(!!a))
       .catch(() => {})
     // Only a built-in preset may auto-start. Shared JSON still requires an explicit launch.
-    const showcase = first === dipExperiment.config
+    const showcase = first === showcases.get(location.hash.slice(1))?.config
     launch(showcase ? first : base)
     if (location.hash && !showcase) {
       setC(first)
@@ -364,7 +369,9 @@ function App() {
     !modal,
   )
   async function share() {
-    const hash = draftPreset === dipExperiment ? dipHash : encodeURIComponent(JSON.stringify(c))
+    const hash =
+      [...showcases].find(([, preset]) => preset === draftPreset)?.[0] ??
+      encodeURIComponent(JSON.stringify(c))
     const url = location.href.split('#')[0] + '#' + hash
     try {
       await navigator.clipboard.writeText(url)

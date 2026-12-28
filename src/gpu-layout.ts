@@ -11,6 +11,7 @@ const gpuActivations = new Map([
   ['Identity', 5],
   ['Gaussian Dip', 6],
   ['Fixed Dip', 6],
+  ['Band 0.75', 7],
 ])
 const gpuStorage = new Map([
   ['FP32', 0],

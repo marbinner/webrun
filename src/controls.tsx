@@ -193,7 +193,7 @@ export function Controls({
           ) : (
             c.model !== 'Linear' && (
               <div className="two">
-                {f('depth')}
+                {f('depth', c.model === 'RNN' ? 'RNN layers' : undefined)}
                 {f('width', 'Layer width')}
               </div>
             )

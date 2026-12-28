@@ -50,8 +50,8 @@ export function useDipPanels(c: Config, sweep?: () => void) {
             )
           }
         >
-          <div className="dip-preview">
-            <div className="dip-formula">
+          <div className="activation-preview">
+            <div className="activation-formula">
               φ(x) ≈ {dip.a.toFixed(3)}x + {dip.c.toFixed(3)} − {dip.b.toFixed(3)}e<sup>−x²/2</sup>
             </div>
             <div className="dip-stats">

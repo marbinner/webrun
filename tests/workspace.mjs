@@ -308,6 +308,37 @@ export async function checkWorkspace(browser, url) {
     await click('Preview sweep')
     assert.equal(await page.locator('.sweep-results tbody tr').count(), 12)
     assert.equal(await page.locator('.heatmap button').count(), 6)
+    for (const model of ['RNN', 'MLP']) {
+      await page.goto(url + '#band-' + model.toLowerCase())
+      await page.reload()
+      await done()
+      assert.equal(await preset.inputValue(), 'Band 0.75 · ' + model)
+      const values = page.locator('[data-panel="band-output"] .readings strong')
+      const slopes = page.locator('[data-panel="band-slope"] .readings strong')
+      const memory = model === 'RNN'
+      assert.equal(
+        await page
+          .getByRole('button', { name: memory ? 'Memory' : 'Shape', exact: true })
+          .getAttribute('aria-pressed'),
+        'true',
+      )
+      await click('Memory')
+      assert.deepEqual(await values.allTextContents(), ['0.5000', '0.1187'])
+      assert.deepEqual(await slopes.allTextContents(), ['1.0000', '0.0131'])
+      await page.getByLabel('Initial state', { exact: true }).press('End')
+      assert.equal((await values.allTextContents())[0], '0.7750')
+      await click('Shape')
+      assert.deepEqual(await values.allTextContents(), ['0.9951', '0.9640'])
+      await click('Run setup')
+      await page.getByText(/Band 0.75 passes inputs/).waitFor()
+      await page.locator('.setup-body summary').first().click()
+      await page.locator('.tensor-equation').last().waitFor()
+      assert.equal(await page.locator('.katex-error').count(), 0)
+      await click('Close')
+      await click('Preview sweep')
+      assert.equal(await page.locator('.sweep-results tbody tr').count(), 8)
+      assert.equal(await page.locator('.heatmap button').count(), 4)
+    }
     assert.deepEqual(errors, [])
     console.log('Panel sizes, saved preferences, preset runs, sweep preview and mobile settings passed')
   } finally {

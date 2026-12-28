@@ -6,8 +6,9 @@ import { useState, useMemo } from 'react'
 import { Board } from '../board'
 import { lrAt } from '../config'
 import { type Surface } from '../engine'
-import { presetFor, dipExperiment, type Experiment } from '../experiments'
+import { presetFor, dipExperiment, bandRnn, bandMlp, type Experiment } from '../experiments'
 import { useDipPanels } from './GaussianDip'
+import { useBandPanels } from './Band'
 import { fmt } from '../format'
 import { Plot, Boundary, getSeries, amber, mint, purple, palette, Pick, Options } from '../plots'
 import { type Run, runName, last, configAt } from '../run'
@@ -44,6 +45,10 @@ export function Dashboard({
   const c = r.c,
     rows = r.rows
   const dipPanels = useDipPanels(c, preset === dipExperiment ? () => previewSweep(preset) : undefined)
+  const bandPanels = useBandPanels(
+    c,
+    preset === bandRnn || preset === bandMlp ? () => previewSweep(preset) : undefined,
+  )
   const props = {
     steps: Math.max(1, r.cancelled ? last(r) : c.steps, other?.c.steps ?? 0),
     t,
@@ -131,9 +136,10 @@ export function Dashboard({
         <StudyDialog r={r} t={t} analysis={study} close={() => show(false)} select={select} />
       )}
       <Board
-        name="dashboard"
+        name={bandPanels.length ? 'band-dashboard' : 'dashboard'}
         items={[
           ...dipPanels,
+          ...bandPanels,
           {
             id: 'boundary',
             content: imageSources[c.dataset] ? (

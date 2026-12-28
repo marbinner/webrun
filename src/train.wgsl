@@ -53,6 +53,17 @@ fn activation(x: f32, index: u32) -> f32 {
       delta[index] = c.dipA + x * dip;
       return c.dipA * x + c.dipC - dip;
     }
+    case 7u: {
+      if abs(x) <= 0.75 { delta[index] = 1.; return x; }
+      // Beyond this point both the tail correction and slope round away
+      // in FP32. Avoid overflow when squaring a large preactivation.
+      if abs(x) > 1e18 { delta[index] = 0.; return sign(x); }
+      let center = clamp(x, -0.75, 0.75);
+      let r = x - center;
+      let inv = inverseSqrt(1. + 16. * r * r);
+      delta[index] = inv * inv * inv;
+      return center + r * inv;
+    }
     default: { return x; }
   }
 }
@@ -63,7 +74,7 @@ fn derivative(index: u32) -> f32 {
     case 0u: { return 1. - y * y; }
     case 1u: { return select(0., 1., y > 0.); }
     case 3u: { return y * (1. - y); }
-    case 6u: { return delta[index]; }
+    case 6u, 7u: { return delta[index]; }
     default: { return 1.; }
   }
 }

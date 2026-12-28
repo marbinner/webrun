@@ -13,7 +13,7 @@ files, including the fonts, worker and WebAssembly module.
 
 Choose a **Preset** in the Experiment pane or click its name in the
 [preset library](docs/presets.png) to **start training immediately**.
-The library includes 12 standard setups and 46 guided experiments. Each selection
+The library includes 12 standard setups and 48 guided experiments. Each selection
 starts one run. You can reopen earlier runs in History.
 
 - Open the book beside the picker or **Presets** in the top bar to search
@@ -77,6 +77,42 @@ uses width 48, fan-in normal weights, zero biases, AdamW with zero decay,
 learning rate 0.001 and 200 batches of 64 (25 epochs). This is a Webrun
 experiment using its own Spirals split. All 12 trials use WASM to keep
 arithmetic consistent across depths. Both variants also support WebGPU.
+
+### Explore Band 0.75
+
+[Train a row-by-row RNN on MNIST](https://marbinner.github.io/webrun/#band-rnn)
+or [train an MLP on Spirals](https://marbinner.github.io/webrun/#band-mlp).
+Both presets are under **Signal flow**. Choose **Shape** to compare the output
+and slope with tanh. Drag the input across either end of the linear interval.
+Choose **Memory** to trace one value through 100 applications of each activation.
+
+![Band and tanh over 100 steps alongside MNIST predictions and RNN training metrics](docs/band-rnn.png)
+
+The activation in *A linear interval for recurrent memory* (pp. 1–2) sets
+$c=\operatorname{clip}(x,-0.75,0.75)$ and $r=x-c$. Its value and slope are
+
+$$
+f(x)=c+\frac{r}{\sqrt{1+16r^2}},\qquad f'(x)=(1+16r^2)^{-3/2}.
+$$
+
+Inside the interval the output equals the input and the slope is 1. The
+[scalar example](src/band.ts) uses unit weight, zero bias and no new input.
+Starting at 0.50, Band keeps the value at 0.50 and the sensitivity at 1.
+After 100 steps tanh reaches 0.1187 and its sensitivity falls to 0.0131.
+
+The trained RNN starts each sequence at zero. Each layer computes
+$h_t=f(x_t W+h_{t-1}R+b)$ with shared parameters. The recurrent matrix
+starts orthogonal with seeded row signs on a cosine basis. Updates are
+unconstrained, so the scalar example gives no guarantee about learned memory.
+The last hidden state feeds a linear readout. In **Graph**, inspect `R1`
+or the hidden states at individual steps. Use `band(h)` in a custom graph.
+
+**Preview sweep** compares Band with tanh using seeds 7 and 11. The RNN
+sweep varies MNIST resolution (7 or 14 rows). The MLP sweep varies depth
+(2 or 4 hidden layers). Both use 32 hidden units per layer, 512 training
+examples, 200 AdamW updates and a batch size of 32. These Webrun exercises
+use the site's data splits. The RNN uses WASM. Dense Band MLPs also support
+WebGPU training and curvature probes.
 
 ### Explore the edge and predict a spike
 
@@ -289,9 +325,9 @@ estimates memory before dispatch.
 - **Data** includes moons, circles, spirals, XOR and a fixed nonlinear teacher.
   The [image datasets](docs/datasets.md) add ten-class CIFAR-10, MNIST
   and Fashion-MNIST from real training subsets, with native, half or
-  quarter resolution. The 1D CNN and single-head transformer use either
+  quarter resolution. The RNN, 1D CNN and single-head transformer use either
   two coordinate tokens or one token per image row.
-- **Models** include linear, deep linear, MLP, residual, CNN, transformer
+- **Models** include linear, deep linear, MLP, residual, CNN, RNN, transformer
   and custom feedforward graphs. Use the operation builder or edit named
   expressions in **Advanced settings**. For example, try this shared branch.
 
@@ -321,7 +357,7 @@ estimates memory before dispatch.
   warm steps for eligible batches and models within a calibration budget.
   CPU sweeps use up to four workers. GPU sweeps batch up to 32 compatible
   dense models with FP32 or any BF16 weight profile, standard losses, SGD
-  or AdamW and tanh, ReLU, sigmoid, Gaussian Dip, Fixed Dip or identity activations. Eligible probes
+  or AdamW and tanh, ReLU, sigmoid, Gaussian Dip, Fixed Dip, Band 0.75 or identity activations. Eligible probes
   use the GPU. Timing monitors, GELU, validation, image and FP64 probes
   and probes exceeding the GPU workspace budget use WASM. Select a device in Advanced settings
   to test a backend explicitly.

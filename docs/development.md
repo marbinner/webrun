@@ -48,7 +48,7 @@ Start with the [local setup](../README.md#develop-locally). The browser runs the
 The domain suite validates each preset and expands its comparison through
 the sweep editor's text format. The engine tests train every starting configuration.
 Run `WEBRUN_PRESETS=1 node tests/engine.mjs` after building WASM to train all
-547 sweep trials with their configured validation and Hessian probes.
+563 sweep trials with their configured validation and Hessian probes.
 
 Run `npm run check` for formatting, TypeScript and Rust lint checks. Run `node tests/domain.mjs` for sweep planning and run history without a browser. Run `npm test` for the production build, numerical references and browser checks. The [extended checks](../README.md#verify-and-publish) exercise a real GPU and the full sweep matrix.
 

@@ -40,11 +40,21 @@ fn activation(z:vec2f, index:u32) -> vec2f {
     adj[index]=vec2f(slope, z.y*dip*(1.-z.x*z.x));
     return vec2f(c.dipA*z.x+c.dipC-dip, z.y*slope);
   }
+  if c.activation==7u {
+    if abs(z.x)<=0.75 {adj[index]=vec2f(1.,0.); return z;}
+    if abs(z.x)>1e18 {adj[index]=vec2f(0.); return vec2f(sign(z.x),0.);}
+    let center=clamp(z.x,-0.75,0.75);
+    let r=z.x-center;
+    let inv=inverseSqrt(1.+16.*r*r);
+    let slope=inv*inv*inv;
+    adj[index]=vec2f(slope, -48.*r*slope*inv*inv*z.y);
+    return vec2f(center+r*inv, z.y*slope);
+  }
   return z;
 }
 fn derivative(index:u32) -> vec2f {
   let y=signal[index];
-  if c.activation==6u {return adj[index];}
+  if c.activation==6u || c.activation==7u {return adj[index];}
   if c.activation==0u {return vec2f(1.-y.x*y.x,-2.*y.x*y.y);}
   if c.activation==1u {return vec2f(select(0.,1.,y.x>0.),0.);}
   if c.activation==3u {return vec2f(y.x*(1.-y.x),y.y*(1.-2.*y.x));}

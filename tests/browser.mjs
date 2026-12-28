@@ -378,7 +378,7 @@ try {
     valid: 6,
   }
   await checkReplay(p, tiny)
-  const list = ['MLP', 'Residual', 'Linear', 'Deep linear', 'CNN', 'Transformer', 'Custom'].map(
+  const list = ['MLP', 'Residual', 'Linear', 'Deep linear', 'CNN', 'RNN', 'Transformer', 'Custom'].map(
     (model) => ({ ...tiny, model }),
   )
   for (const precision of [
@@ -544,6 +544,8 @@ try {
       for (const loss of ['MSE', 'Cross-entropy'])
         for (const seed of [2, 3])
           configs.push({ ...tiny, seed, loss, activation, width: 19, batch: 17, depth: 3, lr: 0.004 })
+    for (const width of [8, 35])
+      configs.push({ ...tiny, activation: 'Band 0.75', width, depth: 3, lr: 0.004 })
     // Both dip variants, tiled and scalar. Use fan-in normal weights and
     // the two learning rates from the depth study.
     for (const activation of ['Gaussian Dip', 'Fixed Dip']) {

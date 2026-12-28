@@ -34,10 +34,16 @@ The browser suite compares both dip variants across WASM and WebGPU with
 12 and 32 hidden layers. FP32 rounding can accumulate across updates,
 especially in deep networks. Use the same backend for matched comparisons.
 
+The [Band checks](../tests/engine.mjs) compare the scalar formula with 100
+repeated WASM steps, including both joins, and check the tanh example in
+*A linear interval for recurrent memory*. They test orthogonal initialization,
+coordinate order, shared weights and gradients through time. The browser suite
+checks both interactive previews and compares Band MLPs across WASM and WebGPU.
+
 The [image and timing tests](../tests/studies.mjs) check the ten-class
 losses directly from logits. They compare gradients and Hessian-vector
-products with central differences in FP64 across MLP, CNN and transformer
-graphs, including GELU. The timing test resumes the detector before the
+products with central differences in FP64 across MLP, CNN, RNN and
+transformer graphs, including a two-layer Band RNN on MNIST. The timing test resumes the detector before the
 alarm, compares every untreated loss to the original run and checks
 the four requested shifts, matched edit norms and common noise draws.
 The [browser tests](../tests/browser.mjs) compare WebGPU and WASM losses

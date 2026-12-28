@@ -53,6 +53,8 @@ function expression(g: Graph, p: Tensor) {
     [Op.SQUARE]: tex`(${a})^2`,
     [Op.GAUSSIAN_DIP]: tex`\phi_L(${a})`,
     [Op.FIXED_DIP]: tex`\phi_{\mathrm{fixed}}(${a})`,
+    [Op.BAND]: tex`B_{0.75}(${a})`,
+    [Op.ROW]: tex`\operatorname{row}_{${(p.rowIndex ?? 0) + 1}}(${a})`,
     [Op.GELU]: tex`\operatorname{GELU}_{\tanh}(${a})`,
     [Op.CE]: tex`-${b}^{\top}\log\operatorname{softmax}(${a})`,
     [Op.HALF_SQUARED]: tex`\tfrac12\|${a}-(${b}-0.1\mathbf1)\|^2`,
@@ -105,15 +107,17 @@ function Model({ c, g }: { c: Config; g: Graph }) {
   const residual = c.model === 'Residual' && depth > 1
   const activation = c.model === 'Deep linear' ? 'Identity' : c.activation
   const op =
-    activation === 'Gaussian Dip'
-      ? tex`\phi_L`
-      : activation === 'Fixed Dip'
-        ? tex`\phi_{\mathrm{fixed}}`
-        : activation === 'Identity'
-          ? ''
-          : activation === 'Tanh'
-            ? tex`\tanh`
-            : tex`\operatorname{${activation}}`
+    activation === 'Band 0.75'
+      ? tex`B_{0.75}`
+      : activation === 'Gaussian Dip'
+        ? tex`\phi_L`
+        : activation === 'Fixed Dip'
+          ? tex`\phi_{\mathrm{fixed}}`
+          : activation === 'Identity'
+            ? ''
+            : activation === 'Tanh'
+              ? tex`\tanh`
+              : tex`\operatorname{${activation}}`
   return (
     <section>
       <h3>
@@ -131,6 +135,18 @@ function Model({ c, g }: { c: Config; g: Graph }) {
           )}
           <Eq>{tex`z=f_\theta(x)=h_{${depth}}W_{${depth + 1}}+b_{${depth + 1}}`}</Eq>
         </>
+      ) : c.model === 'RNN' ? (
+        <>
+          <p>
+            {depth} recurrent {depth === 1 ? 'layer' : 'layers'} · {c.width} hidden units ·{' '}
+            {imageShape(c)?.side ?? 2}{' '}
+            {imageShape(c) ? 'image rows, top to bottom' : 'coordinates, x then y'}. Each layer shares
+            its weights and bias across time.
+          </p>
+          <Eq>{tex`h_t^0=x_t,\quad h_0^l=0,\quad 1\le l\le ${depth},\quad T=${imageShape(c)?.side ?? 2}`}</Eq>
+          <Eq>{tex`h_t^l=${op}(h_t^{l-1}W_l+h_{t-1}^l R_l+b_l)`}</Eq>
+          <Eq>{tex`z=h_T^{${depth}}W_{${depth + 1}}+b_{${depth + 1}}`}</Eq>
+        </>
       ) : (
         <>
           {c.model === 'Custom' ? (
@@ -146,6 +162,13 @@ function Model({ c, g }: { c: Config; g: Graph }) {
             </p>
           )}
           <Eq>{tex`z=f_\theta(x)=T_{${g.output}}`}</Eq>
+        </>
+      )}
+      {g.nodes.some((p) => p.op === Op.BAND) && (
+        <>
+          <p>Band 0.75 passes inputs between −0.75 and 0.75 through unchanged.</p>
+          <Eq>{tex`c=\operatorname{clip}(x,-0.75,0.75),\quad r=x-c`}</Eq>
+          <Eq>{tex`B_{0.75}(x)=c+\frac{r}{\sqrt{1+16r^2}},\quad B'_{0.75}(x)=(1+16r^2)^{-3/2}`}</Eq>
         </>
       )}
       {[Op.GAUSSIAN_DIP, Op.FIXED_DIP].map((op) => {
@@ -281,6 +304,8 @@ function Specification({ r, draft, step }: { r: Run; draft: boolean; step: numbe
         </h3>
         <Eq>{tex`W_{ij}\sim ${init}`}</Eq>
         <p>
+          {c.model === 'RNN' &&
+            'Each recurrent matrix R starts orthogonal (a cosine basis with seeded row signs). Training updates R without constraints. '}
           Biases and optimizer buffers start at zero. The run seed fixes initialization, minibatch order
           and stochastic rounding.
         </p>

@@ -19,7 +19,7 @@ function compare(tag, actual, expected, tolerance) {
 for (const [i, expected] of storage.formats.entries()) {
   w.reset(0, 0, 0)
   w.precision(1, 13)
-  w.node(1, 0, 0, 1, expected.length, 1)
+  w.node(1, 0, 0, 1, expected.length, 1, 0)
   const param = (kind) => new Float32Array(w.memory.buffer, w.ptr(0, kind), expected.length)
   param(0).set(storage.values)
   w.round_weights(i + 1)
@@ -36,7 +36,7 @@ for (const wide of [true, false])
     const reset = () => {
       w.reset(+wide, 0, 0)
       c.ops.forEach((op, i) => {
-        w.node(...op, batch)
+        w.node(...op, batch, 0)
         if (op[0] < 2) view(i).set(c.values[i])
       })
     }

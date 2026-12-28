@@ -29,6 +29,8 @@ pub const HALF_SQUARED: u32 = 24;
 pub const GELU: u32 = 25;
 pub const GAUSSIAN_DIP: u32 = 26;
 pub const FIXED_DIP: u32 = 27;
+pub const BAND: u32 = 28;
+pub const ROW: u32 = 29;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Node {
@@ -37,11 +39,15 @@ pub struct Node {
     pub b: usize,
     pub rows: usize,
     pub cols: usize,
+    pub row_index: usize,
     pub dip: [f64; 3],
 }
 impl Node {
     fn rounds_activation(&self) -> bool {
-        matches!(self.op, TANH..=SIN | NORM | GELU | GAUSSIAN_DIP | FIXED_DIP)
+        matches!(
+            self.op,
+            TANH..=SIN | NORM | GELU | GAUSSIAN_DIP | FIXED_DIP | BAND
+        )
     }
     pub fn len(&self, n: usize) -> usize {
         self.rows
@@ -303,6 +309,27 @@ fn gelu_tanh<T: Real>(x: T) -> T {
     (T::n(0.7978845608028654) * (x + T::n(0.044715) * x * x * x)).tanh()
 }
 
+// Value and slope from the same preactivation, including for dual numbers.
+fn band<T: Real>(x: T) -> (T, T) {
+    let one = T::n(1.);
+    if x.val().abs() <= 0.75 {
+        return (x, one);
+    }
+    let sign = T::n(x.val().signum());
+    let center = T::n(0.75) * sign;
+    let r = x - center;
+    // Divide through by |r| on the far shoulders so r² cannot overflow.
+    let (tail, inv) = if r.val().abs() > 1. {
+        let s = sign / r;
+        let magnitude = one / (T::n(16.) + s * s).sqrt();
+        (sign * magnitude, s * magnitude)
+    } else {
+        let inv = one / (one + T::n(16.) * r * r).sqrt();
+        (r * inv, inv)
+    };
+    (center + tail, inv * inv * inv)
+}
+
 fn forward<T: Real>(node: Node, n: usize, a: &[T], b: &[T], out: &mut [T]) {
     let c = node.cols;
     let r = node.rows;
@@ -406,6 +433,12 @@ fn forward<T: Real>(node: Node, n: usize, a: &[T], b: &[T], out: &mut [T]) {
                 }
             }
         }
+        ROW => {
+            let offset = node.row_index * c;
+            for (x, y) in a.chunks_exact(a.len() / n).zip(out.chunks_exact_mut(c)) {
+                y.copy_from_slice(&x[offset..offset + c]);
+            }
+        }
         PATCH => {
             // Ordered tokens, same padding, kernel width three.
             let k = c / 3;
@@ -456,6 +489,7 @@ fn forward<T: Real>(node: Node, n: usize, a: &[T], b: &[T], out: &mut [T]) {
                     }
                     SIGMOID => x.sigmoid(),
                     SILU => x * x.sigmoid(),
+                    BAND => band(x).0,
                     GELU => T::n(0.5) * x * (T::n(1.) + gelu_tanh(x)),
                     SIN => x.sin(),
                     ID => x,
@@ -631,6 +665,12 @@ fn pullback<T: Real>(
                 }
             }
         }
+        ROW => {
+            let offset = node.row_index * c;
+            for (dx, dy) in dst.chunks_exact_mut(a.len() / n).zip(d.chunks_exact(c)) {
+                axpy(&mut dx[offset..offset + c], dy, one);
+            }
+        }
         PATCH => {
             let k = c / 3;
             for h in 0..n {
@@ -717,6 +757,7 @@ fn pullback<T: Real>(
                         let y = x.sigmoid();
                         y + x * y * (one - y)
                     }
+                    BAND => band(x).1,
                     GELU => {
                         let h = gelu_tanh(x);
                         T::n(0.5)

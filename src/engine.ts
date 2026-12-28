@@ -8,7 +8,7 @@ import { type Graph, type Tensor, batchCapacity, compile, customUpdate } from '.
 interface Wasm {
   memory: WebAssembly.Memory
   reset(wide: number, act: number, grad: number): void
-  node(op: Op, a: number, b: number, rows: number, cols: number, n: number): void
+  node(op: Op, a: number, b: number, rows: number, cols: number, n: number, rowIndex: number): void
   dip(a: number, b: number, c: number): void
   ptr(i: number, kind: BufferKind): number
   run(n: number, end: number, back: number): number
@@ -99,7 +99,7 @@ export class Machine {
     w.reset(+(this.Array === Float64Array), storageFormat(c.actFormat), storageFormat(c.gradFormat))
     w.precision(master(c.precision) ? 1 : c.precision === 'BF16 stochastic' ? 2 : 0, c.seed)
     for (const p of this.graph.nodes) {
-      w.node(p.op, p.from[0] ?? 0, p.from[1] ?? 0, p.rows, p.cols, batchCapacity(c))
+      w.node(p.op, p.from[0] ?? 0, p.from[1] ?? 0, p.rows, p.cols, batchCapacity(c), p.rowIndex ?? 0)
       if (p.dip) w.dip(p.dip.a, p.dip.b, p.dip.c)
     }
     if (start) this.load(start)
@@ -115,6 +115,16 @@ export class Machine {
       const buf = this.view(p)
       if (p.name.startsWith('b')) {
         buf.fill(0)
+        continue
+      }
+      if (p.name === 'R' + p.layer) {
+        // An orthonormal DCT-II basis with seeded row signs. Only initialization
+        // is constrained: the optimizer updates R like any other matrix.
+        for (let i = 0; i < p.rows; i++) {
+          const scale = (random() < 0.5 ? -1 : 1) * Math.sqrt((i === 0 ? 1 : 2) / p.cols)
+          for (let j = 0; j < p.cols; j++)
+            buf[i * p.cols + j] = scale * Math.cos((Math.PI * i * (j + 0.5)) / p.cols)
+        }
         continue
       }
       const bound = c.scale * Math.sqrt(6 / (p.rows + (c.init === 'Xavier' ? p.cols : 0)))

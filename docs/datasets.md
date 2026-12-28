@@ -34,7 +34,8 @@ only the held-out subset in this experiment.
    the selected training pixels. Use those same statistics for validation
    and for any extra examples used in the timing lab. Synthetic noise is off.
 4. Dense layers consume flattened inputs. The 1D CNN convolves along image
-   rows and the transformer uses one token per row. A custom graph must
+   rows, the RNN reads one row at a time from top to bottom and the
+   transformer uses one token per row. A custom graph must
    finish with ten logits, for instance `out = dense(h, 10)`.
 
 **Cross-entropy** uses a stable log-softmax. **MSE** averages squared errors

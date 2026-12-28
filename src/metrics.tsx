@@ -60,7 +60,7 @@ export function MetricEditor({
   add: (m: Metric) => void
   close: () => void
 }) {
-  const selected = initial?.expr.match(/\b(?:T|W|b)\d+\b/)?.[0]
+  const selected = initial?.expr.match(/\b(?:T|W|R|b)\d+\b/)?.[0]
   const [p, choose] = useState(
     g.nodes.find((n) => symbolFor(n) === selected || 'T' + n.id === selected) ?? g.params[0],
   )

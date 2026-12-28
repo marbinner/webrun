@@ -16,7 +16,7 @@ export const limits = {
 
 export const synthetic = ['Moons', 'Circles', 'Spirals', 'XOR', 'Teacher']
 export const datasets = [...synthetic, ...imageNames]
-export const models = ['MLP', 'Residual', 'Linear', 'Deep linear', 'CNN', 'Transformer', 'Custom']
+export const models = ['MLP', 'Residual', 'Linear', 'Deep linear', 'CNN', 'RNN', 'Transformer', 'Custom']
 export const acts = Object.keys(activationOps)
 export const optims = Object.keys(optimizerCodes)
 const narrowFormats = Object.keys(storageCodes)

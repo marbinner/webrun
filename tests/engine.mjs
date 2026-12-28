@@ -34,6 +34,63 @@ try {
   assert.equal(Object.keys(ops).length, Object.keys(Op).length)
   for (const activation of acts)
     assert.equal(ops[compile({ ...base, activation }).nodes[6].op], activation)
+  // A linear interval for recurrent memory, pp. 1–2. Exercise the joins,
+  // shoulders and repeated application in both the preview and WASM.
+  const { band, memoryTrace } = await server.ssrLoadModule('/src/band.ts')
+  const scalar = make({ model: 'Custom', graph: 'out = band(dense(x, 1))', precision: 'FP64' })
+  scalar.view(scalar.graph.params[0]).set([1, 0])
+  for (const initial of [-2, -0.75, -0.5, 0, 0.5, 0.75, 1, 2]) {
+    let x = initial,
+      slope = 1
+    for (const point of memoryTrace(initial, 100)) {
+      near(point.band.value, x)
+      near(point.band.slope, slope)
+      scalar.feed([[x, 0, 0]])
+      x = scalar.w.run(1, scalar.graph.output, 1)
+      slope *= scalar.view(scalar.graph.nodes[0], 1)[0]
+    }
+  }
+  for (const x of [-1e250, 1e250]) {
+    scalar.feed([[x, 0, 0]])
+    near(scalar.w.run(1, scalar.graph.output, 1), Math.sign(x))
+    near(scalar.view(scalar.graph.nodes[0], 1)[0], 0)
+  }
+  near(band(1).value, 0.75 + 0.25 / Math.sqrt(2))
+  near(band(1).slope, 2 ** -1.5)
+  const hundred = memoryTrace(0.5, 100).at(-1)
+  assert.deepEqual(hundred.band, { value: 0.5, slope: 1 })
+  near(hundred.tanh.value, 0.1187, 5e-5)
+  near(hundred.tanh.slope, 0.0131, 5e-5)
+
+  const recurrent = make({ model: 'RNN', depth: 2, activation: 'Band 0.75', precision: 'FP64' })
+  assert.equal(recurrent.graph.params.length, 8)
+  for (const name of ['R1', 'R2']) {
+    const matrix = recurrent.graph.params.find((p) => p.name === name)
+    const r = recurrent.view(matrix),
+      width = matrix.cols
+    for (let i = 0; i < width; i++)
+      for (let j = 0; j < width; j++) {
+        let dot = 0
+        for (let k = 0; k < width; k++) dot += r[i * width + k] * r[j * width + k]
+        near(dot, Number(i === j))
+      }
+  }
+  // With one hidden unit, W=1 and R=0.5, both inputs are in the linear
+  // interval and d(output)/dW includes the first and second step.
+  const linear = make({ model: 'RNN', depth: 1, width: 1, activation: 'Band 0.75', precision: 'FP64' })
+  const [w1, b1, r1, w2] = linear.graph.params
+  linear.view(w1)[0] = linear.view(w2)[0] = 1
+  linear.view(r1)[0] = 0.5
+  linear.feed([
+    [0.5, 0.125, 0],
+    [-0.5, 0.25, 0],
+  ])
+  near(linear.w.run(2, linear.graph.output, 1), 0.375)
+  near(linear.view(linear.graph.nodes[linear.graph.output], 0, 2)[1], 0)
+  assert.deepEqual([...linear.view(linear.graph.nodes[0], 1, 2)], [0.5, 1, 0, 0])
+  near(linear.view(r1, 1)[0], 0.5)
+  near(linear.view(b1, 1)[0], 1.5)
+  near(linear.view(w1, 1)[0], 0.375)
   // Numerical coefficients from A depth-scaled Gaussian Dip, p. 1.
   const { gaussianDip, fixedDip } = await server.ssrLoadModule('/src/gaussianDip.ts')
   for (const [depth, alpha, a, c, b] of [

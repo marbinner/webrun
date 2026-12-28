@@ -5,7 +5,7 @@ import { Op, ops, activationOps, checkpointBlocks, nonlinear } from './abi'
 import { type Dip, gaussianDip, fixedDip } from './gaussianDip'
 
 const activations = Object.entries(activationOps).map(([name, op]): [string, Op] => [
-  name.toLowerCase().replaceAll(' ', '_'),
+  op === Op.BAND ? 'band' : name.toLowerCase().replaceAll(' ', '_'),
   op,
 ])
 const functions: [string, Op][] = [
@@ -34,6 +34,7 @@ export interface Tensor {
   cols: number
   layer: number
   offset: number
+  rowIndex?: number
   dip?: Dip
 }
 // The memory estimator must use the same tensor capacity as the WASM allocator.
@@ -47,9 +48,10 @@ export function compile(c: Config) {
   const nodes: Tensor[] = [],
     params: Tensor[] = []
   let count = 0,
-    layer = 0
-  function emit(name: string, op: Op, rows: number, cols: number, ...sources: Tensor[]) {
-    if (!Number.isInteger(cols) || cols < 1 || cols > 16384 || nodes.length > 300)
+    layer = 0,
+    maxNodes = 300
+  function emit(name: string, op: Op, rows: number, cols: number, ...sources: Tensor[]): Tensor {
+    if (!Number.isInteger(cols) || cols < 1 || cols > 16384 || nodes.length > maxNodes)
       throw Error('Invalid tensor shape or graph too large')
     const node = {
       id: nodes.length,
@@ -137,6 +139,36 @@ export function compile(c: Config) {
     }
     if (!env.has('out')) throw Error('End the model with out = dense(…, ' + outputs + ')')
     h = env.get('out')!
+  } else if (c.model === 'RNN') {
+    const steps = image?.side ?? 2
+    // Account for row slices, three parameters per layer and up to five
+    // operations per step. The ordinary budget still limits custom objectives.
+    maxNodes += steps + c.depth * (3 + 5 * steps)
+    let frames = Array.from({ length: steps }, (_, i) => {
+      const row = emit('Input ' + (i + 1), Op.ROW, 1, x.cols / steps, x)
+      row.rowIndex = i
+      return row
+    })
+    // Unroll the sequence with one set of parameters per layer. Reverse mode
+    // accumulates every time step's contribution into the same W, b and R.
+    for (let i = 0; i < c.depth; i++) {
+      layer++
+      const w = emit('W' + layer, Op.PARAM, frames[0].cols, c.width)
+      const b = emit('b' + layer, Op.PARAM, 1, c.width)
+      const recurrent = emit('R' + layer, Op.PARAM, c.width, c.width)
+      let prev: Tensor | undefined
+      frames = frames.map((input, t) => {
+        const xw = emit('Project input', Op.MM, 1, c.width, input, w)
+        let z = emit('Bias ' + layer, Op.ADD, 1, c.width, xw, b)
+        // The initial state h[0] is zero.
+        if (prev) z = binary(Op.ADD, z, emit('Recurrence', Op.MM, 1, c.width, prev, recurrent))
+        const state = activate(z)
+        state.name = 'h' + layer + '[' + (t + 1) + ']'
+        prev = state
+        return state
+      })
+    }
+    h = dense(frames.at(-1)!, outputs, 'Readout')
   } else {
     if (c.model === 'CNN' || c.model === 'Transformer')
       h = emit(
