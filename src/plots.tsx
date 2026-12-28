@@ -33,10 +33,50 @@ export function useSize() {
   return { ref, ...size }
 }
 export function Hint({ text }: { text: string }) {
+  const tip = useRef<HTMLSpanElement>(null)
+  const [visible, show] = useState(false)
+  useLayoutEffect(() => {
+    if (!visible) return
+    // The top layer keeps explanations clear of scrollable charts and dialogs.
+    const el = tip.current!
+    const anchor = el.parentElement!.getBoundingClientRect()
+    el.showPopover?.()
+    const { width, height } = el.getBoundingClientRect()
+    const x = anchor.left + (anchor.width - width) / 2
+    const below = anchor.bottom + 7
+    el.style.left = Math.max(8, Math.min(x, window.innerWidth - width - 8)) + 'px'
+    el.style.top =
+      (below + height + 8 <= window.innerHeight ? below : Math.max(8, anchor.top - height - 7)) + 'px'
+    const dismiss = () => show(false)
+    window.addEventListener('scroll', dismiss, true)
+    window.addEventListener('resize', dismiss)
+    return () => {
+      el.hidePopover?.()
+      window.removeEventListener('scroll', dismiss, true)
+      window.removeEventListener('resize', dismiss)
+    }
+  }, [visible, text])
   return (
-    <span className="hint" aria-label={text} tabIndex={0}>
+    <span
+      className="hint"
+      aria-label={text}
+      tabIndex={0}
+      onMouseEnter={() => show(true)}
+      onMouseLeave={() => show(false)}
+      onFocus={() => show(true)}
+      onBlur={() => show(false)}
+      onKeyDown={(e) => {
+        if (visible && e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          show(false)
+        }
+      }}
+    >
       <Info size={13} />
-      <span role="tooltip">{text}</span>
+      <span ref={tip} role="tooltip" hidden={!visible} popover="manual">
+        {text}
+      </span>
     </span>
   )
 }
@@ -379,6 +419,7 @@ export function Plot({
   hover,
   onHover,
   action,
+  annotation,
   initialLog = false,
 }: {
   title: string
@@ -390,6 +431,7 @@ export function Plot({
   hover?: number
   onHover: (x?: number) => void
   action?: ReactNode
+  annotation?: ReactNode
   initialLog?: boolean
 }) {
   const { ref, w, h } = useSize()
@@ -443,6 +485,7 @@ export function Plot({
             {s.latest !== undefined && s.at !== focus && <small>at {s.at}</small>}
           </Legend>
         ))}
+        {annotation}
       </div>
       <div
         ref={ref}

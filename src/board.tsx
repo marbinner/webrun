@@ -17,6 +17,7 @@ type Layout = { order: string[]; closed: string[]; sizes: Record<string, Size> }
 const unit: Size = [1, 1]
 const maxColumns = 4,
   maxRows = 3
+const solo: Size = [maxColumns, 2]
 function validSize(size: unknown): size is Size {
   return (
     Array.isArray(size) &&
@@ -256,7 +257,7 @@ export function Board({ items, name }: { items: Item[]; name: string }) {
     >
       {order.map((id, index) => {
         const hidden = closed.includes(id)
-        const size = layout.sizes[id] ?? unit
+        const size = layout.sizes[id] ?? (name === 'metric-grid' && items.length === 1 ? solo : unit)
         return (
           <div
             className={'board-tile' + (hidden ? ' collapsed' : '')}
@@ -289,7 +290,7 @@ export function Board({ items, name }: { items: Item[]; name: string }) {
         )
       })}
       <div className="board-tools">
-        <span>Drag a grip to move · Use the grid icon to resize</span>
+        <span>{items.length > 1 && 'Drag a grip to move · '}Use the grid icon to resize</span>
         <div className="spacer" />
         {closed.length > 0 && (
           <button className="link" onClick={() => update({ ...layout, order, closed: [] })}>

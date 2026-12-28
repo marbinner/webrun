@@ -60,6 +60,30 @@
   cursor: grab;
   color: var(--soft);
 }
+@media (hover: hover) and (pointer: fine) {
+  .board-tile .panel:not(:hover, :focus-within, .enlarged) .grip,
+  .board-tile
+    .panel:not(:hover, :focus-within, .enlarged)
+    .panel-size:not(.sized, :has(+ :popover-open)) {
+    opacity: 0;
+  }
+  .board-tile .panel .grip {
+    position: absolute;
+    left: 2px;
+    width: 15px;
+    margin-left: 0;
+  }
+  .board .panel-top .fold {
+    margin-left: 3px;
+  }
+  .board-tile .panel:hover {
+    border-color: #424450;
+  }
+}
+.readings .subtle {
+  margin-left: auto;
+  font-size: 11px;
+}
 .panel-top .grip:active {
   cursor: grabbing;
 }

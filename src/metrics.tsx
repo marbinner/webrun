@@ -272,6 +272,7 @@ export function Metrics({
   return (
     <div className="metrics-body">
       <div className="metrics-actions">
+        <ChartNoAxesCombined />
         <h2>Pinned metrics</h2>
         <div className="spacer" />
         {other && (
@@ -290,7 +291,7 @@ export function Metrics({
             options={strideOptions}
             set={(x) => sample(+x)}
           />{' '}
-          steps
+          {stride === 1 ? 'step' : 'steps'}
         </span>
         <button
           className="icon"
@@ -305,12 +306,16 @@ export function Metrics({
           Add metric
         </button>
       </div>
-      <p className="metric-note">
-        {run.done || run.cancelled
-          ? 'Recomputed in WASM from saved states. GPU trajectories may differ.'
-          : 'Charts are computed when training stops.'}{' '}
-        {trace && trace.percent < 100 ? 'Computing ' + Math.floor(trace.percent) + '%' : ''}
-      </p>
+      {metrics.length > 0 && (
+        <p className="metric-note">
+          {run.done || run.cancelled
+            ? run.path === 'WebGPU' || other?.path === 'WebGPU'
+              ? 'Recomputed in WASM from saved states. GPU trajectories may differ.'
+              : 'Recomputed from saved states in WASM.'
+            : 'Charts are computed when training stops.'}{' '}
+          {trace && trace.percent < 100 ? 'Computing ' + Math.floor(trace.percent) + '%' : ''}
+        </p>
+      )}
       {trace?.error && <span className="error">{trace.error}</span>}
       {reference?.error && <span className="error">{reference.error}</span>}
       {!metrics.length ? (

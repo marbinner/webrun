@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, ChevronRight, Grid2x2, Play, Search } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Eye, Grid2x2, Play, Search } from 'lucide-react'
 import { names } from './app/RunList'
 import { type Config, type Field, registry } from './config'
 import { data } from './data'
@@ -189,6 +189,11 @@ export default function ExperimentLibrary({
               onChange={(e) => filter(e.target.value)}
             />
           </label>
+          <div className="preset-key">
+            <Play /> {actions.busy ? 'Training in progress' : 'Select to run'}
+            <span className="spacer" />
+            <Eye /> Preview
+          </div>
           <div className="preset-list" ref={list}>
             {!matches.length && (
               <p>
@@ -205,17 +210,25 @@ export default function ExperimentLibrary({
                   <div key={topic}>
                     <h3>{topic}</h3>
                     {group.map((e) => (
-                      <button
-                        key={e.title}
-                        aria-pressed={e === selected}
-                        onClick={() => {
-                          choose(e)
-                          showDetail(true)
-                        }}
-                      >
-                        {e.title}
-                        <ChevronRight />
-                      </button>
+                      <div className="preset-row" key={e.title}>
+                        <button
+                          title={'Run ' + e.title}
+                          disabled={actions.busy}
+                          onClick={() => actions.run(e.config)}
+                        >
+                          {e.title}
+                        </button>
+                        <button
+                          title={'Preview ' + e.title}
+                          aria-pressed={e === selected}
+                          onClick={() => {
+                            choose(e)
+                            showDetail(true)
+                          }}
+                        >
+                          <Eye />
+                        </button>
+                      </div>
                     ))}
                   </div>
                 )

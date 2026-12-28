@@ -110,7 +110,7 @@ export function useTraining(
         return
       }
       if (d.type === 'fallback') {
-        say('Using WASM · ' + d.message)
+        say('Using WASM · ' + d.message.replace(/^Error: /, ''))
         return
       }
       if (d.type === 'end') {

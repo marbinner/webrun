@@ -13,7 +13,8 @@ try {
   const { compatible, denseLayout } = await load('gpu-layout')
   const { groupTasks, profile } = await load('execution')
   const { planSweep, estimateSweep, summarize } = await load('sweep')
-  const { makeRun, extendRun, appendProgress, restartRun, forkRun, configAt, phases } = await load('run')
+  const { makeRun, extendRun, appendProgress, restartRun, forkRun, configAt, phases, rankRuns } =
+    await load('run')
   const { csv } = await load('export')
   const { experiments, presetFor } = await load('experiments')
   const { scores, axesText, parsed } = await load('sweep')
@@ -135,6 +136,22 @@ try {
     divergent,
     rows: [{ val }],
   })
+  const trialsToRank = [
+    trial(1, 'FP32', 0, true),
+    trial(2, 'FP32', 0.5),
+    trial(3, 'FP32', 0.1),
+    trial(4, 'FP32', 0.1),
+    makeRun(5, base),
+    { ...trial(6, 'FP32', 0.01), cancelled: true },
+  ]
+  assert.deepEqual(
+    rankRuns(trialsToRank, 'Lowest validation loss').map((r) => r.id),
+    [3, 4, 2, 1, 5, 6],
+  )
+  assert.deepEqual(
+    trialsToRank.map((r) => r.id),
+    [1, 2, 3, 4, 5, 6],
+  )
   const pairs = summarize(
     [
       trial(1, 'FP32', 1),

@@ -112,9 +112,6 @@
   .setup-trigger span {
     display: none;
   }
-  .runbar .meta {
-    display: none;
-  }
 }
 @media (max-width: 1160px) {
   .topbar {
@@ -237,9 +234,6 @@
   }
   .setup-dock .equation {
     font-size: 12px;
-  }
-  .shell:has(.dock-wrap) .runbar .meta {
-    display: none;
   }
 }
 @media (max-width: 1010px) {

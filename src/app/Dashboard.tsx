@@ -126,14 +126,17 @@ export function Dashboard({
               {...props}
               title="Hessian eigenvalue"
               action={
-                showRef ? (
+                showRef && (
                   <Pick
                     label="Stability reference"
                     options={['Hessian', 'With 2/η']}
                     value={curvature}
                     set={setCurve}
                   />
-                ) : (
+                )
+              }
+              annotation={
+                !showRef && (
                   <span className="subtle">
                     {!c.probe
                       ? 'Off'
@@ -304,6 +307,11 @@ export function Timeline({
   toggle: () => void
 }) {
   const [speed, setSpeed] = useState('1×')
+  const [jump, setJump] = useState<string>()
+  function finishJump() {
+    if (jump && Number.isFinite(+jump)) select(Math.max(0, Math.min(max, Math.trunc(+jump))))
+    setJump(undefined)
+  }
   useEffect(() => {
     if (!playing) return
     const iv = setInterval(
@@ -340,7 +348,41 @@ export function Timeline({
         <SkipForward />
       </button>
       <div className="step-label">
-        Step <b>{t}</b> / {max}
+        Step
+        {jump === undefined ? (
+          <button
+            title="Jump to step"
+            aria-label="Jump to step"
+            aria-description={'Current step ' + t}
+            onClick={() => {
+              if (playing) toggle()
+              setJump(String(t))
+            }}
+          >
+            <b>{t}</b>
+          </button>
+        ) : (
+          <input
+            autoFocus
+            type="number"
+            aria-label="Jump to step"
+            min="0"
+            max={max}
+            value={jump}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => setJump(e.target.value)}
+            onBlur={finishJump}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' || e.key === 'Enter') {
+                e.preventDefault()
+                e.stopPropagation()
+                if (e.key === 'Escape') setJump(undefined)
+                else finishJump()
+              }
+            }}
+          />
+        )}
+        / {max}
       </div>
       <input
         aria-label="Training step"

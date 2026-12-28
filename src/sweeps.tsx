@@ -1,5 +1,15 @@
-import { useMemo, useState } from 'react'
-import { Sigma, ArrowRight, Download, X, Braces, Save, RefreshCw } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import {
+  Sigma,
+  ArrowDown,
+  ArrowUp,
+  ArrowRight,
+  Download,
+  X,
+  Braces,
+  Save,
+  RefreshCw,
+} from 'lucide-react'
 import {
   type Config,
   type Field,
@@ -17,7 +27,7 @@ import type { Experiment } from './experiments'
 import { fmt, compact, bytes } from './format'
 import { validate } from './graph'
 import { Pick, Hint, Plot, getSeries, palette } from './plots'
-import { type Run, status, makeRun } from './run'
+import { type Run, status, makeRun, rankings, rankRuns } from './run'
 import { axesText, parsed, scores, summarize, estimateSweep } from './sweep'
 import { Primary, Modal } from './ui'
 
@@ -118,6 +128,7 @@ function Results({
       (k) => k !== x && k !== y && k !== 'dataset' && !(paired && k === 'precision'),
     )
     const cells = new Map<string, Run[]>()
+    const all: Run[] = []
     for (const r of group) {
       if (paired && !['FP32', target].includes(r.c.precision)) continue
       if (!facets.every((k) => !filters[k] || filters[k] === 'All' || String(r.c[k]) === filters[k]))
@@ -125,8 +136,9 @@ function Results({
       const key = [sets.length === 1 ? sets[0] : r.c.dataset, r.c[x], r.c[y]].join('|')
       if (!cells.has(key)) cells.set(key, [])
       cells.get(key)!.push(r)
+      all.push(r)
     }
-    return { cells, all: [...cells.values()].flat(), facets }
+    return { cells, all, facets }
   }, [keys, group, filters, x, y, paired, target, sets[0], sets.length])
   const summaries = useMemo(
     () => new Map([...cells].map(([k, rs]) => [k, summarize(rs, metric, target)])),
@@ -142,8 +154,13 @@ function Results({
       : metric === 'Accuracy' || metric === 'Failure rate' || metric === 'Stalled updates'
         ? fmt(n * 100, 1) + '%'
         : fmt(n, 4)
+  const describe = (ds: string | number, a: string, b: string) =>
+    [ds, registry[x].title + ' ' + a, registry[y].title + ' ' + b].join(' · ')
   const chosen = selected && cells.has(selected) ? selected : ''
-  const runs = cells.get(chosen) ?? all
+  const [dataset, column, row] = chosen.split('|')
+  const [order, sort] = useState('Trial order')
+  const matches = cells.get(chosen) ?? all
+  const runs = useMemo(() => rankRuns(matches, order), [matches, order, rev])
   const sel = summaries.get(chosen)
   const total = Math.ceil(runs.length / 50)
   function axis(val: Field, set: (k: Field) => void, except: Field, title: string) {
@@ -184,8 +201,8 @@ function Results({
           }}
         />
         <span className="spacer" />
-        {axis(x, setH, y, 'X')}
-        {axis(y, setV, x, 'Y')}
+        {axis(x, setH, y, 'Columns')}
+        {axis(y, setV, x, 'Rows')}
       </div>
       {facets.length > 0 && (
         <div className="filters">
@@ -233,15 +250,21 @@ function Results({
             <div className="heat-title">
               <b>{ds}</b>
               <span className="spacer" />
-              <span>{display(available.length ? lo : undefined)}</span>
-              <i className="heat-scale" />
-              <span>{display(available.length ? hi : undefined)}</span>
+              {available.length ? (
+                <>
+                  <span>{display(lo)}</span>
+                  <i className="heat-scale" />
+                  <span>{display(hi)}</span>
+                </>
+              ) : (
+                <small>Trials per setting</small>
+              )}
             </div>
             <div className="heat-scroll">
               <div
                 className="heatmap"
                 style={{
-                  gridTemplateColumns: `minmax(58px,auto) repeat(${options[x].length},minmax(67px,1fr))`,
+                  gridTemplateColumns: `minmax(var(--row-min),auto) repeat(${options[x].length},minmax(max-content,1fr))`,
                 }}
               >
                 <div />
@@ -252,6 +275,7 @@ function Results({
                   <span key={'row' + b}>{label(b)}</span>,
                   ...options[x].map((a) => {
                     const key = [ds, a, b].join('|'),
+                      count = cells.get(key)?.length ?? 0,
                       m = summaries.get(key)
                     const level = m?.median == null ? 0 : 0.15 + (0.8 * (m.median - lo)) / (hi - lo || 1)
                     const color = level ? `color-mix(in srgb,#a888ff ${level * 100}%,#21212c)` : ''
@@ -260,16 +284,30 @@ function Results({
                         key={key}
                         disabled={!m}
                         className={chosen === key ? 'chosen' : ''}
+                        aria-pressed={chosen === key}
+                        aria-label={[
+                          describe(ds, label(a), label(b)),
+                          count + (count === 1 ? ' trial' : ' trials'),
+                          metric + ' ' + display(m?.median),
+                        ].join(' · ')}
                         title={
                           m ? `${m.done} completed · ${m.failed} diverged · ${m.n} values` : 'Excluded'
                         }
-                        style={{ background: color, color: level > 0.7 ? '#120e1c' : undefined }}
+                        style={{ background: color, color: level > 0.58 ? '#100d19' : undefined }}
                         onClick={() => {
                           setCell(chosen === key ? '' : key)
                           setPage(0)
                         }}
                       >
-                        {m?.median == null && m?.failed ? 'Failed' : display(m?.median)}
+                        {m?.median == null && m?.failed ? (
+                          'Failed'
+                        ) : m && !m.done ? (
+                          <span className="trial-count">
+                            {count} {count === 1 ? 'trial' : 'trials'}
+                          </span>
+                        ) : (
+                          display(m?.median)
+                        )}
                         {m && m.failed > 0 && <i />}
                       </button>
                     )
@@ -283,14 +321,25 @@ function Results({
         <p>Choose axes with fewer than 900 cells to show the heatmap.</p>
       )}
       <div className="result-header">
-        <h3>{chosen ? chosen.split('|').join(' · ') : 'All matching runs'}</h3>
-        <span className="dim">{runs.length} runs</span>
+        <h3>{chosen ? describe(dataset, column, row) : 'All matching runs'}</h3>
+        <span className="dim">
+          {runs.length} {runs.length === 1 ? 'run' : 'runs'}
+        </span>
         {chosen && (
           <button className="link" onClick={() => setCell('')}>
             Clear selection <X />
           </button>
         )}
         <div className="spacer" />
+        <Pick
+          label="Sort trials"
+          value={order}
+          options={['Trial order', ...rankings]}
+          set={(v) => {
+            sort(v)
+            setPage(0)
+          }}
+        />
         {total > 1 && (
           <>
             <button className="link" disabled={!page} onClick={() => setPage(page - 1)}>
@@ -321,7 +370,7 @@ function Results({
               {keys.map((k) => (
                 <th key={k}>{registry[k].title}</th>
               ))}
-              <th>Validation</th>
+              <th>Validation loss</th>
               <th>Accuracy</th>
               <th>Backend</th>
               <th>Status</th>
@@ -329,37 +378,40 @@ function Results({
             </tr>
           </thead>
           <tbody>
-            {runs.slice(page * 50, page * 50 + 50).map((r) => (
-              <tr key={r.id}>
-                <td>#{r.id}</td>
-                {keys.map((k) => (
-                  <td key={k}>{label(r.c[k])}</td>
-                ))}
-                <td>{fmt(r.rows.at(-1)?.val)}</td>
-                <td>{r.rows.at(-1)?.acc != null ? fmt(r.rows.at(-1)!.acc! * 100, 1) + '%' : '—'}</td>
-                <td>{r.path || '—'}</td>
-                <td title={r.error}>
-                  {r.done ? status(r) : active.includes(r.id) ? 'Running' : status(r)}
-                </td>
-                <td>
-                  <button
-                    className="link"
-                    disabled={!r.done || !!r.error || busy || r.legacy}
-                    onClick={() => inspect(r)}
-                  >
-                    {r.states.at(-1)?.t === r.c.steps ? 'Open' : 'Replay'} <ArrowRight />
-                  </button>
-                  <button
-                    className="icon trial-setup"
-                    title={'Setup for trial ' + r.id}
-                    disabled={r.legacy}
-                    onClick={() => setup(r)}
-                  >
-                    <Sigma />
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {runs.slice(page * 50, page * 50 + 50).map((r) => {
+              const state = !r.done && active.includes(r.id) ? 'Running' : status(r)
+              return (
+                <tr key={r.id}>
+                  <td>#{r.id}</td>
+                  {keys.map((k) => (
+                    <td key={k}>{label(r.c[k])}</td>
+                  ))}
+                  <td>{fmt(r.rows.at(-1)?.val)}</td>
+                  <td>{r.rows.at(-1)?.acc != null ? fmt(r.rows.at(-1)!.acc! * 100, 1) + '%' : '—'}</td>
+                  <td>{r.path || '—'}</td>
+                  <td title={r.error} data-status={state}>
+                    {state}
+                  </td>
+                  <td>
+                    <button
+                      className="link"
+                      disabled={!r.done || !!r.error || busy || r.legacy}
+                      onClick={() => inspect(r)}
+                    >
+                      {r.states.at(-1)?.t === r.c.steps ? 'Open' : 'Replay'} <ArrowRight />
+                    </button>
+                    <button
+                      className="icon trial-setup"
+                      title={'Setup for trial ' + r.id}
+                      disabled={r.legacy}
+                      onClick={() => setup(r)}
+                    >
+                      <Sigma />
+                    </button>
+                  </td>
+                </tr>
+              )
+            })}
           </tbody>
         </table>
       </div>
@@ -402,6 +454,8 @@ export function Sweeps({
   cancel,
   rev,
 }: Props) {
+  const designPane = useRef<HTMLElement>(null),
+    resultsPane = useRef<HTMLElement>(null)
   const [preset, setPreset] = useState(initial?.title ?? 'Quick'),
     [custom, setCustom] = useState(() => axesText(initial?.axes ?? mini)),
     [reuse, setReuse] = useState(true),
@@ -479,10 +533,13 @@ export function Sweeps({
   }
   return (
     <>
-      <aside className="sidebar sweep-side">
+      <aside className="sidebar sweep-side" ref={designPane}>
         <div className="config-title">
           <h2>Sweep design</h2>
           <span className="spacer" />
+          <button className="link sweep-jump" onClick={() => resultsPane.current?.scrollIntoView()}>
+            {group.length ? 'Results' : 'Preview'} <ArrowDown />
+          </button>
           <button
             title="Sweep JSON"
             className="icon"
@@ -517,7 +574,12 @@ export function Sweeps({
             )}
             <div className="choice">
               {presets.map((p) => (
-                <button key={p} onClick={() => applyPreset(p)} className={preset === p ? 'chosen' : ''}>
+                <button
+                  key={p}
+                  onClick={() => applyPreset(p)}
+                  aria-pressed={preset === p}
+                  className={preset === p ? 'chosen' : ''}
+                >
                   {p}
                 </button>
               ))}
@@ -626,7 +688,12 @@ export function Sweeps({
               {inputs.error ? (
                 <span className="error">{inputs.error}</span>
               ) : (
-                `${bytes(inputs.peak)} estimated peak per CPU graph. Initial and final states are saved when they fit within 64 MB across the sweep. Larger sweeps keep measurements only.`
+                <>
+                  {bytes(inputs.peak)} peak per CPU graph (estimated).{' '}
+                  {inputs.keep
+                    ? 'Initial and final states fit the 64 MB sweep budget.'
+                    : 'Checkpoints exceed 64 MB. Replay a trial to inspect its tensors.'}
+                </>
               )}
             </div>
           </section>
@@ -656,14 +723,17 @@ export function Sweeps({
           />
         </div>
       </aside>
-      <main className="page sweeps">
+      <main className="page sweeps" ref={resultsPane}>
         <div className="page-head">
           <div>
             <h1>{group.length ? 'Sweep results' : 'Sweep preview'}</h1>
+            <button className="link sweep-jump" onClick={() => designPane.current?.scrollIntoView()}>
+              Design <ArrowUp />
+            </button>
             <p>
               {group.length
                 ? `${completed} / ${total} complete · ${diverged} diverged · ${errors} errors`
-                : `${total} configurations · cells fill as runs finish`}
+                : `${total} configurations · select a cell to see its trials`}
             </p>
           </div>
           {group.length > 0 && (
@@ -674,9 +744,17 @@ export function Sweeps({
         </div>
         {total > 0 && (
           <>
-            <div className="progress">
-              <i style={{ width: (100 * completed) / total + '%' }} />
-            </div>
+            {group.length > 0 && (
+              <div
+                className="progress"
+                role="progressbar"
+                aria-label="Completed trials"
+                aria-valuenow={completed}
+                aria-valuemax={total}
+              >
+                <i style={{ width: (100 * completed) / total + '%' }} />
+              </div>
+            )}
             <Results
               key={(group.length ? 'loaded' : 'preview') + total + Object.keys(custom).join()}
               group={current}

@@ -11,6 +11,18 @@
   align-items: center;
   gap: 10px;
 }
+.metrics-actions .pick,
+.matrix-controls .pick {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--input);
+  color: var(--ink);
+  padding: 5px 8px;
+}
+.metrics-actions .frequency .pick {
+  padding: 3px 6px;
+  font-family: var(--mono);
+}
 .setting-tabs {
   padding: 8px 20px 0;
   gap: 20px;
@@ -84,7 +96,7 @@
   padding: 5px 0 12px;
 }
 .metrics-actions {
-  margin-bottom: 6px;
+  margin-bottom: 12px;
   gap: 14px;
   flex-wrap: wrap;
 }
@@ -101,7 +113,7 @@
 }
 .metric-note {
   font-size: 12px;
-  margin-bottom: 17px;
+  margin: -6px 0 14px;
 }
 .metric-intro {
   display: flex;
@@ -111,6 +123,9 @@
   min-height: 420px;
   padding: 36px 20px;
   text-align: center;
+}
+.metric-intro h2 {
+  font-size: 19px;
 }
 .metric-intro > svg {
   color: var(--accent);
@@ -196,6 +211,12 @@
   padding: 23px;
   gap: 16px;
 }
+.perf-title > svg,
+.metrics-actions > svg {
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
 .perf-grid p {
   font-size: 12px;
 }
@@ -210,9 +231,17 @@
 }
 .timing-summary {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 18px;
-  margin: 9px 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--line);
+  background: var(--line);
+  gap: 1px;
+  overflow: hidden;
+  border-radius: 9px;
+  margin: 0 0 5px;
+}
+.timing-summary > div {
+  background: #1e1f27;
+  padding: 13px 16px;
 }
 .timing-summary b {
   font: 18px var(--mono);
@@ -247,7 +276,9 @@
 }
 .engine-note {
   flex-wrap: wrap;
-  padding: 22px 0;
+  border-top: 1px solid var(--border);
+  margin-top: 22px;
+  padding: 16px 0;
   color: var(--muted);
   font-size: 12px;
   gap: 24px;
@@ -256,6 +287,10 @@
   width: 26px;
   height: 26px;
   flex-shrink: 0;
+}
+.bench-summary {
+  background: #1e1f27;
+  border-color: var(--line);
 }
 .perf .table-wrap {
   margin: 0;
@@ -347,6 +382,9 @@
   .timing-summary b {
     font-size: 15px;
   }
+  .timing-summary > div {
+    padding: 10px 12px;
+  }
   .dialog-footer,
   .dialog-head,
   .dialog-body {
@@ -370,12 +408,5 @@
   }
   .config-mobile {
     width: 24px;
-  }
-}
-
-@media (max-width: 1220px) {
-  .meta {
-    max-width: 330px;
-    overflow: hidden;
   }
 }

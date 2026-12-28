@@ -57,25 +57,21 @@
   cursor: help;
 }
 .hint [role='tooltip'] {
-  display: none;
-  position: absolute;
-  top: 21px;
-  left: -88px;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  pointer-events: none;
+  white-space: normal;
   line-height: 1.55;
   background: #2a2b35;
   border: 1px solid #40414b;
   color: #e3e4eb;
   font-size: 12px;
   font-weight: 400;
-  width: 230px;
+  width: min(230px, 100vw - 16px);
   padding: 10px 12px;
-  z-index: 9;
   border-radius: 8px;
   box-shadow: 0 5px 20px #0005;
-}
-.hint:hover span,
-.hint:focus span {
-  display: block;
 }
 .field,
 .plot {
@@ -207,7 +203,23 @@
   align-items: center;
   margin-left: 12px;
 }
-.timeline input {
+.step-label button,
+.step-label input[type='number'] {
+  min-width: 43px;
+  height: 26px;
+  padding: 0 5px;
+  background: var(--input);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  text-align: center;
+}
+.step-label input[type='number'] {
+  width: 54px;
+}
+.step-label button:hover {
+  border-color: var(--accent);
+}
+.timeline input[type='range'] {
   flex: 1;
   appearance: none;
   height: 5px;

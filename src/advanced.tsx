@@ -77,7 +77,12 @@ export function Advanced({
       {!code && (
         <div className="setting-tabs">
           {sections.map((name) => (
-            <button key={name} className={tab === name ? 'selected' : ''} onClick={() => show(name)}>
+            <button
+              key={name}
+              aria-pressed={tab === name}
+              className={tab === name ? 'selected' : ''}
+              onClick={() => show(name)}
+            >
               {name}
             </button>
           ))}
@@ -186,7 +191,17 @@ export function Advanced({
                   Graph builder{' '}
                   <Hint text="Append operations to the model. The output is a single logit." />
                 </h4>
-                {group(['model', 'activation', 'width', 'depth'])}
+                {group(
+                  c.model === 'Custom' || c.model === 'Linear'
+                    ? ['model']
+                    : c.model === 'Deep linear'
+                      ? ['model', 'width', 'depth']
+                      : ['model', 'activation', 'width', 'depth'],
+                )}
+                <h4>Custom graph</h4>
+                {c.model !== 'Custom' && (
+                  <p>Adding an operation or editing this code switches the draft to Custom.</p>
+                )}
                 <div className="builder">
                   <select aria-label="Operation" value={op} onChange={(e) => setOp(e.target.value)}>
                     {graphOperations.map((x) => (
@@ -242,8 +257,8 @@ export function Advanced({
                   }}
                 />
                 <p>
-                  Choose Custom or edit this program. Each line names a tensor. Combine earlier tensors
-                  with add or mul to make branches. Finish with out = dense(source, 1).
+                  Each line names a tensor. Combine earlier tensors with add or mul to make branches.
+                  Finish with out = dense(source, 1).
                 </p>
               </>
             )}

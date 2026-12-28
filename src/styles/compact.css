@@ -33,16 +33,16 @@
 }
 .compact-panels .panel:not(.enlarged) .readings {
   font-size: 11px;
-  gap: 3px 10px;
-  margin-bottom: 4px;
+  gap: 3px 12px;
+  margin-bottom: 6px;
   max-height: 41px;
   overflow: auto;
 }
 .compact-panels .panel:not(.enlarged) .readings strong {
-  font-size: 12px;
+  font-size: 13px;
 }
 .compact-panels .panel:not(.enlarged) .legend {
-  gap: 4px;
+  gap: 5px;
 }
 .compact-panels .panel:not(.enlarged) .fieldkey {
   margin-top: 6px;

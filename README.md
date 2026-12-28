@@ -11,18 +11,24 @@ files, including the fonts, worker and WebAssembly module.
 
 ## Experiment presets
 
-Use **Preset** in the Experiment pane to load any of 12 standard setups or
-20 guided experiments. This changes the draft. The displayed run stays intact
-until you start another one. Editing the draft switches the picker to **Custom
-settings**. Reset returns to **Two moons · MLP**.
+Choose a **Preset** in the Experiment pane or click its name in the
+[preset library](docs/presets.png) to **start training immediately**.
+There are 12 standard setups and 20 guided experiments. Each selection
+starts one run. You can reopen earlier runs in History.
 
-- Open the book beside the picker or [**Presets**](docs/presets.png) in the
-  top bar to search by topic, dataset, model or optimizer. Each guide shows
-  the training points, a question, the starting settings and what to inspect.
-- **Run preset** starts a new run. **Load settings** lets you edit it first.
+- Open the book beside the picker or **Presets** in the top bar to search
+  by topic, dataset, model or optimizer. Use the **eye icon** to preview
+  the training points, starting settings and what to inspect.
+- From a preview, **Run preset** starts training. **Load settings** opens
+  an editable draft. Previews stay available while a job is running.
 - **Preview sweep** opens an editable comparison in Sweeps. Check the axes
   and run count before starting. **Show last sweep** returns to the previous
   results until you start a new sweep.
+
+Changing individual settings edits the draft. The five thumbnails switch
+datasets and the links beside each section open its detailed settings.
+**Revert** restores the current run's settings. **Reset** loads the default
+**Two moons · MLP** draft. Click **Run training** to apply your edits.
 
 | Topic | Try this first | What to look for |
 | --- | --- | --- |
@@ -37,10 +43,13 @@ settings**. Reset returns to **Two moons · MLP**.
 
 1. **Playground** opens with a 300-step MLP on two moons. Drag across a plot
    to see the decision boundary at the same step. The arrow keys move one
-   step at a time. Use **Fork** to try a different learning rate with the
-   same parameters and optimizer state.
-2. **Sweeps** opens with a 24-run comparison of learning rates, widths and
-   seeds. Start **Quick**, click a heatmap cell and compare the trajectories.
+   step at a time. Click the step number to jump to an exact step. Press
+   Enter to go there or Escape to cancel. Use **Fork** to try a different
+   learning rate with the same parameters and optimizer state.
+2. [Sweeps](docs/sweeps.png) opens with a 24-run comparison of learning rates, widths and
+   seeds. The preview shows how many trials each cell covers. Start **Quick**,
+   click a heatmap cell and compare the trajectories. Use **Trial order** to
+   sort by validation loss or accuracy.
    Choose **Open** on a saved trial or **Replay** on a metrics-only trial.
 3. Read [Graph](docs/graph.png) from top to bottom. Colors and symbols
    identify tensor roles. Parameters enter from the left and dashed lines
@@ -62,6 +71,10 @@ settings**. Reset returns to **Two moons · MLP**.
 6. [Performance](docs/performance.png) breaks down the time spent on training,
    validation, recording and curvature. Benchmark the draft or a preset with
    probes on and off, without adding runs to History.
+7. [History](docs/history.png) highlights the current run. Search recent runs by preset,
+   dataset, model, optimizer, precision or seed, then sort by accuracy or
+   validation loss. The run selector and **Compare** offer the same tools
+   when there are multiple choices.
 
 ## Inspect, arrange and continue a run
 
@@ -78,12 +91,18 @@ single draft configuration.
 **Compact** is the default for new layouts. At 1280 × 720 the Playground
 fits nine single panels with the standard sidebar. Toggle **Compact** next
 to **Train more** to switch density. Playground and Metrics share this
-preference and keep separate layouts.
+preference and keep separate layouts. Use the sidebar icon by **Experiment**
+to make room for more charts or a wider graph. Select **Experiment** in
+the run bar to bring it back. On a phone, that button opens the controls.
 
-The [grid icon](docs/compact.png) next to the fullscreen arrows sets one
-panel's size in columns × rows. Choose 2 × 2 or 3 × 2 to give a chart more
+Hover over a panel or focus its controls to reveal the drag grip and
+resize button. Touch screens show both directly. The [grid icon](docs/compact.png)
+next to the fullscreen arrows sets one panel's size in columns × rows.
+Choose 2 × 2 or 3 × 2 to give a chart more
 space, or 1 × 1 to shrink it. The picker supports up to 4 × 3. A wide panel
 fits the available columns and regains its saved width when space returns.
+A single pinned metric fills up to four columns and two rows unless you
+have already saved a size.
 
 Scroll the Playground for validation accuracy, parameter norm, learning rate,
 relative gradient norm, stalled updates and Lanczos residuals. Drag the grip

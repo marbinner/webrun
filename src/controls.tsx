@@ -7,7 +7,10 @@ import {
   Database,
   Settings2,
   Network,
+  PanelLeftClose,
   RotateCcw,
+  Undo2,
+  X,
   SlidersHorizontal,
   GitFork,
 } from 'lucide-react'
@@ -29,26 +32,35 @@ const presetGroups = topics.map((topic) => (
 export function Controls({
   c,
   preset,
+  runPreset,
+  busy,
   browse,
   change,
   open,
   primary,
   dirty,
+  hide,
+  close,
+  revert,
 }: {
   c: Config
   preset?: Experiment
+  runPreset: (config: Config) => void
+  busy: boolean
   browse: () => void
   change: Change
   open: (m: string) => void
   primary: ReactNode
   dirty: boolean
+  hide: () => void
+  close: () => void
+  revert: () => void
 }) {
   const f = (k: Field, title?: string) => <FieldBox k={k} c={c} change={change} title={title} />
   return (
-    <aside className="sidebar">
+    <aside className="sidebar experiment" aria-label="Experiment settings">
       <div className="config-title">
         <h2>Experiment</h2>
-        {dirty && <i className="dirty" title="Settings changed" />}
         <span className="spacer" />
         <button className="icon" title="Reset settings" onClick={() => change(base)}>
           <RotateCcw />
@@ -56,17 +68,30 @@ export function Controls({
         <button className="icon" title="Experiment JSON" onClick={() => open('json')}>
           <Braces />
         </button>
+        <button className="icon hide-sidebar" title="Hide experiment pane" onClick={hide}>
+          <PanelLeftClose />
+        </button>
+        <button className="icon close-sidebar" title="Close controls" onClick={close}>
+          <X />
+        </button>
       </div>
       <div className="preset-control">
         <label className="selectbox">
           <span>Preset</span>
           <select
             aria-label="Experiment preset"
+            aria-description="Selecting a preset starts training immediately."
+            disabled={busy}
             value={preset?.title ?? ''}
-            title={preset && preset.title + ' · ' + preset.question}
+            title={
+              busy
+                ? 'Training in progress'
+                : 'Select a preset to start training' +
+                  (preset ? '\n' + preset.title + ' · ' + preset.question : '')
+            }
             onChange={(event) => {
               const next = experiments.find((e) => e.title === event.target.value)
-              if (next) change(next.config)
+              if (next) runPreset(next.config)
             }}
           >
             <option disabled value="">
@@ -84,7 +109,18 @@ export function Controls({
         <section>
           <div className="section-title">
             <Database />
-            Dataset
+            <label className="pick data-label">
+              Dataset <ChevronDown />
+              <select
+                aria-label="Dataset"
+                value={c.dataset}
+                onChange={(e) => change({ ...c, dataset: e.target.value })}
+              >
+                {datasets.map((name) => (
+                  <option key={name}>{name}</option>
+                ))}
+              </select>
+            </label>
             <span className="spacer" />
             <button className="link" onClick={() => open('Data')}>
               {c.size.toLocaleString()} samples
@@ -92,9 +128,10 @@ export function Controls({
             </button>
           </div>
           <div className="datasets">
-            {datasets.slice(0, 3).map((name) => (
+            {datasets.map((name) => (
               <button
                 key={name}
+                aria-pressed={c.dataset === name}
                 className={c.dataset === name ? 'chosen' : ''}
                 onClick={() => change({ ...c, dataset: name })}
               >
@@ -103,12 +140,15 @@ export function Controls({
               </button>
             ))}
           </div>
-          {datasets.indexOf(c.dataset) > 2 && f('dataset')}
         </section>
         <section>
           <div className="section-title">
             <Network />
             Network
+            <span className="spacer" />
+            <button className="link" title="Open network settings" onClick={() => open('Graph builder')}>
+              Builder <ChevronDown />
+            </button>
           </div>
           {['Linear', 'Deep linear', 'Custom'].includes(c.model) ? (
             f('model', 'Model')
@@ -135,6 +175,10 @@ export function Controls({
           <div className="section-title">
             <Activity />
             Optimization
+            <span className="spacer" />
+            <button className="link" title="Objective and schedule" onClick={() => open('Learning')}>
+              {c.loss} <ChevronDown />
+            </button>
           </div>
           <div className="two">
             {f('optimizer')}
@@ -149,6 +193,14 @@ export function Controls({
           <div className="section-title">
             <SlidersHorizontal />
             Runtime
+            <span className="spacer" />
+            <button
+              className="link"
+              title="Recording and Hessian probes"
+              onClick={() => open('Recording')}
+            >
+              Recording <ChevronDown />
+            </button>
           </div>
           <div className={'two ' + (c.precision.length > 9 ? 'wide-precision' : '')}>
             {f('precision')}
@@ -165,7 +217,21 @@ export function Controls({
           </button>
         </section>
       </div>
-      <div className="sidebar-foot">{primary}</div>
+      <div className="sidebar-foot">
+        {dirty && (
+          <div className="draft-note">
+            <span>
+              <i className="dirty" />
+              Draft settings
+            </span>
+            <button className="link" title="Restore the current run’s settings" onClick={revert}>
+              <Undo2 />
+              Revert
+            </button>
+          </div>
+        )}
+        {primary}
+      </div>
     </aside>
   )
 }

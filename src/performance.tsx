@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Cpu, Play, Settings2, Download, Square } from 'lucide-react'
+import { Cpu, Play, Settings2, Download, Square, Timer, ChartNoAxesColumn } from 'lucide-react'
 import { type Config, base } from './config'
 import { type Profile, cpuLimit, memoryBudget } from './execution'
 import { download } from './export'
@@ -228,7 +228,7 @@ export function Performance({
       <div className="page-head">
         <div>
           <h1>Performance</h1>
-          <p>See where time goes and compare the available devices.</p>
+          <p>Inspect training time and benchmark the devices available in this browser.</p>
         </div>
         <button className="secondary" onClick={settings}>
           <Settings2 />
@@ -238,6 +238,7 @@ export function Performance({
       <div className="perf-grid">
         <section className="pane">
           <div className="perf-title">
+            <Timer />
             <h2>Run profile</h2>
             <Hint text="Worker wall clock includes scheduling and pauses. GPU training includes submission and readback. Graph budget estimates CPU graph and probe storage. Timings are shared by all GPU lanes." />
             <div className="spacer" />
@@ -251,14 +252,16 @@ export function Performance({
             )}
           </div>
           <p>
-            {selected === current ? runName(selected.id) : 'Trial #' + selected.id} · {selected.c.model}{' '}
-            · {compact(compile({ ...selected.c, record: 'Replay' }).count)} parameters ·{' '}
+            {selected === current ? runName(selected.id) : 'Trial #' + selected.id} ·{' '}
+            {selected.c.dataset} · {selected.c.model} ·{' '}
+            {compact(compile({ ...selected.c, record: 'Replay' }).count)} parameters ·{' '}
             {selected.c.precision}
           </p>
           <Report run={selected} />
         </section>
         <section className="pane">
           <div className="perf-title">
+            <ChartNoAxesColumn />
             <h2>Device benchmark</h2>
             <div className="spacer" />
             <Pick
@@ -274,8 +277,8 @@ export function Performance({
             />
           </div>
           <p>
-            Compare short runs with and without curvature probes. Timing includes worker startup. Your
-            experiment history stays intact.
+            Compare short runs with and without curvature probes. Times include worker startup.
+            Benchmarks stay out of History.
           </p>
           {g && (
             <div className="bench-summary">

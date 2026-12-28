@@ -1,4 +1,4 @@
-import { Suspense, lazy, useState, useEffect, useRef, useMemo } from 'react'
+import { Suspense, lazy, useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react'
 import {
   StepForward,
   Grid3x3,
@@ -8,6 +8,7 @@ import {
   GitCompare,
   X,
   Settings2,
+  PanelLeftOpen,
   CircleAlert,
   Trash2,
 } from 'lucide-react'
@@ -69,7 +70,9 @@ function App() {
     [notice, setNotice] = useState(''),
     [error, setError] = useState('')
   const [pinned, dock] = useFlag('webrun-setup', 'pinned')
+  const [hidden, hidePane] = useFlag('webrun-sidebar', 'hidden')
   function pinSetup(value: boolean) {
+    hidePane(false)
     dock(value)
     setModal('')
   }
@@ -99,6 +102,22 @@ function App() {
     seek(value >= max ? null : Math.max(0, value))
   }
   const [mobileConfig, setMobileConfig] = useState(false)
+  useLayoutEffect(() => {
+    // On phones the workspace scrolls with the document, including between tabs.
+    window.scrollTo(0, 0)
+  }, [tab, active])
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 1011px)')
+    const fullNav = window.matchMedia('(min-width: 851px)')
+    const closeDrawer = () => setMobileConfig(false)
+    const closeNav = () => setMobile(false)
+    desktop.addEventListener('change', closeDrawer)
+    fullNav.addEventListener('change', closeNav)
+    return () => {
+      desktop.removeEventListener('change', closeDrawer)
+      fullNav.removeEventListener('change', closeNav)
+    }
+  }, [])
   const [metrics, setMetrics] = usePreference<Metric[]>('webrun-metrics', [], (raw) => {
     const items = JSON.parse(raw)
     return Array.isArray(items)
@@ -195,6 +214,7 @@ function App() {
   }
   function loadPreset(config: Config) {
     setC(config)
+    hidePane(false)
     changeTab('Playground')
     const narrow = window.matchMedia('(max-width: 1010px)').matches
     setMobileConfig(narrow)
@@ -299,6 +319,11 @@ function App() {
   useEffect(() => {
     function keys(e: KeyboardEvent) {
       if (modal) return
+      if (e.key === 'Escape') {
+        setMobile(false)
+        setMobileConfig(false)
+        return
+      }
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault()
         if (busy) handlePause()
@@ -307,7 +332,13 @@ function App() {
         else if (tab === 'Graph' || tab === 'Playground' || tab === 'Metrics') launch()
         return
       }
-      if ((e.target as HTMLElement).closest('input,select,textarea,button')) return
+      if (
+        mobile ||
+        mobileConfig ||
+        !chartTab ||
+        (e.target as HTMLElement).closest('input,select,textarea,button')
+      )
+        return
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
         go(t + (e.key === 'ArrowRight' ? 1 : -1))
         e.preventDefault()
@@ -336,13 +367,17 @@ function App() {
     />
   )
   const chartTab = tab === 'Playground' || tab === 'Graph' || tab === 'Metrics'
+  const dirty = useMemo(() => JSON.stringify(current) !== JSON.stringify(c), [current, c])
   return (
     <div className="app">
       <Header
         tab={tab}
         changeTab={changeTab}
         mobile={mobile}
-        setMobile={setMobile}
+        setMobile={(value) => {
+          setMobile(value)
+          if (value) setMobileConfig(false)
+        }}
         metricCount={metrics.length}
         sweeping={job === 'sweep'}
         hasGPU={hasGPU}
@@ -361,7 +396,12 @@ function App() {
       <div className="shell">
         {chartTab && (
           <>
-            <div className={'sidewrap ' + (mobileConfig ? 'opened' : '')}>
+            <div
+              id="experiment-pane"
+              className={
+                'sidewrap' + (mobileConfig ? ' opened' : '') + (hidden && !pinned ? ' hidden-pane' : '')
+              }
+            >
               {pinned && run && (
                 <div className="dock-wrap sidebar">
                   <Suspense fallback={<p>Loading equations…</p>}>
@@ -373,31 +413,49 @@ function App() {
               <Controls
                 c={c}
                 preset={draftPreset}
+                runPreset={launch}
+                busy={busy}
                 browse={browsePresets}
                 change={setC}
                 open={setModal}
                 primary={primary}
-                dirty={JSON.stringify(current) !== JSON.stringify(c)}
+                dirty={dirty}
+                hide={() => hidePane(true)}
+                close={() => setMobileConfig(false)}
+                revert={() => setC(current)}
               />
             </div>
             {mobileConfig && (
-              <button title="Close controls" className="scrim" onClick={() => setMobileConfig(false)} />
+              <div aria-hidden="true" className="scrim" onClick={() => setMobileConfig(false)} />
             )}
           </>
         )}
         {chartTab && run && (
           <main className={'workspace' + (compactPanels && tab !== 'Graph' ? ' compact-panels' : '')}>
             <div className="runbar">
+              {hidden && !pinned && (
+                <button
+                  className="secondary restore-sidebar"
+                  aria-controls="experiment-pane"
+                  title="Show experiment pane"
+                  onClick={() => hidePane(false)}
+                >
+                  <PanelLeftOpen /> Experiment {dirty && <i className="dirty" />}
+                </button>
+              )}
               <button
                 className="config-mobile icon"
                 aria-label="Edit experiment"
+                aria-controls="experiment-pane"
+                aria-expanded={mobileConfig}
                 title="Edit experiment"
                 onClick={() => setMobileConfig(true)}
               >
                 <Settings2 />
-                <span>Setup</span>
+                <span>Experiment</span>
+                {dirty && <i className="dirty" />}
               </button>
-              <button className="run-title" onClick={() => setModal('runs')}>
+              <button className="run-title" title="Switch runs" onClick={() => setModal('runs')}>
                 {runName(run.id)}
                 <ChevronDown />
               </button>
@@ -559,13 +617,13 @@ function App() {
           />
         )}
         {tab === 'History' && (
-          <main className="page">
+          <main className="page history">
             <div className="page-head">
               <div>
                 <h1>Run history</h1>
                 <p>
-                  Recent runs in this tab. The latest completed training checkpoint is also saved on this
-                  device when storage is available.
+                  Select a run to reopen it. This tab keeps recent runs and saves the latest checkpoint
+                  locally when storage is available.
                 </p>
               </div>
               {recoverable && (
@@ -573,18 +631,21 @@ function App() {
                   Restore last run
                 </button>
               )}
-              <button
-                className="secondary"
-                onClick={() => {
-                  setRuns([run])
-                  setCompare(-1)
-                }}
-              >
-                <Trash2 />
-                Clear others
-              </button>
+              {runs.length > 1 && (
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    setRuns([run])
+                    setCompare(-1)
+                  }}
+                >
+                  <Trash2 />
+                  Clear others
+                </button>
+              )}
             </div>
-            <RunList runs={runs} select={openRun} disabled={busy} />
+            <RunList runs={runs} select={openRun} disabled={busy} active={active} />
           </main>
         )}
       </div>
@@ -668,6 +729,7 @@ function App() {
               </>
             )}
             <RunList
+              active={active}
               runs={runs.filter((x) => modal === 'runs' || x.id !== active)}
               disabled={busy && modal === 'runs'}
               select={(r) => {

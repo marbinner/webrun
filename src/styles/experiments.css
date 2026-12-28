@@ -19,15 +19,26 @@
   pointer-events: none;
   font-size: 11px;
 }
+.preset-control label span::before {
+  content: '';
+  display: inline-block;
+  border-block: 4px solid transparent;
+  border-left: 6px solid var(--accent);
+  margin-right: 5px;
+}
 .preset-control select {
   height: 33px;
-  padding-left: 54px;
+  padding-left: 65px;
   font-size: 12px;
   color: #d3beff;
   background: #24212e;
   border-color: #413751;
 }
-.preset-control select:hover {
+.preset-control select:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.preset-control select:enabled:hover {
   border-color: var(--accent);
 }
 @media (max-height: 895px) {
@@ -91,31 +102,49 @@ dialog.wide:has(.preset-library) {
 .preset-list p {
   margin: 15px 10px;
 }
-.preset-list div button {
-  width: 100%;
+.preset-key {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 4px 16px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.preset-key svg,
+.preset-row svg {
+  width: 14px;
+  height: 14px;
+}
+.preset-row {
+  display: flex;
+  color: #d5d5dd;
+  border-radius: 6px;
+}
+.preset-row button {
+  border-radius: 6px;
+}
+.preset-row button:first-child {
+  flex: 1;
   text-align: left;
   padding: 9px 10px;
-  justify-content: space-between;
-  border-radius: 6px;
+  justify-content: flex-start;
   white-space: normal;
   font-size: 12px;
-  color: #d5d5dd;
 }
-.preset-list svg {
-  width: 13px;
-  height: 13px;
-  opacity: 0;
+.preset-row button:last-child {
+  width: 36px;
+  color: var(--muted);
 }
-.preset-list button:hover {
+.preset-row button:enabled:hover {
   background: var(--input);
+  color: var(--accent);
 }
-.preset-list button[aria-pressed='true'] {
+.preset-row:has([aria-pressed='true']) {
   color: #c7b3ff;
   background: #302842;
 }
-.preset-list button[aria-pressed='true'] svg,
-.preset-list button:hover svg {
-  opacity: 1;
+.preset-row button[aria-pressed='true'] {
+  color: var(--accent);
 }
 .preset-description {
   padding: 23px 26px;
@@ -225,12 +254,12 @@ dialog.wide:has(.preset-library) {
   .preset-index {
     border: none;
   }
-  .preset-list div button {
+  .preset-row button:first-child {
     font-size: 13px;
     padding-block: 12px;
   }
-  .preset-list svg {
-    opacity: 1;
+  .preset-row button:last-child {
+    width: 44px;
   }
   .preset-description {
     padding: 15px;

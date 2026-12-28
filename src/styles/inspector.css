@@ -274,12 +274,6 @@
   font: 11px var(--sans);
   color: #d0d1df;
 }
-.rms-key .hint [role='tooltip'] {
-  right: 0;
-  left: auto;
-  top: auto;
-  bottom: 22px;
-}
 .tensor-body {
   overflow: auto;
   padding: 13px 16px;

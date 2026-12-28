@@ -53,16 +53,23 @@ export function Header({
   precision,
   share,
 }: Props) {
+  const exportRun = () => run && download('run-' + run.id + '.csv', csv([run]))
   return (
     <header className="topbar">
       <div className="brand">
         <img src={import.meta.env.BASE_URL + 'logo.svg'} alt="" />
         Webrun
       </div>
-      <nav className={mobile ? 'open' : ''}>
+      {mobile && <div className="nav-backdrop" onClick={() => setMobile(false)} />}
+      <nav id="sections" aria-label="Workspace" className={mobile ? 'open' : ''}>
         {tabs.map(([name, Icon]) => {
           return (
-            <button key={name} onClick={() => changeTab(name)} className={name === tab ? 'active' : ''}>
+            <button
+              key={name}
+              aria-current={name === tab ? 'page' : undefined}
+              onClick={() => changeTab(name)}
+              className={name === tab ? 'active' : ''}
+            >
               <Icon />
               {name}
               {name === 'Metrics' && metricCount > 0 && (
@@ -74,8 +81,34 @@ export function Header({
             </button>
           )
         })}
+        <div className="nav-extras">
+          <button
+            onClick={() => {
+              setMobile(false)
+              precision()
+            }}
+          >
+            <Gauge />
+            Device settings
+          </button>
+          <button
+            disabled={!run?.rows.length}
+            onClick={() => {
+              setMobile(false)
+              exportRun()
+            }}
+          >
+            <Download />
+            Export run CSV
+          </button>
+        </div>
       </nav>
-      <button className="mobile-nav" onClick={() => setMobile(!mobile)}>
+      <button
+        className="mobile-nav"
+        aria-controls="sections"
+        aria-expanded={mobile}
+        onClick={() => setMobile(!mobile)}
+      >
         <Menu />
         {tab}
         <ChevronDown />
@@ -106,12 +139,7 @@ export function Header({
       <button title="Share configuration" className="icon" onClick={share}>
         <Share2 />
       </button>
-      <button
-        title="Export run CSV"
-        className="icon"
-        disabled={!run?.rows.length}
-        onClick={() => run && download('run-' + run.id + '.csv', csv([run]))}
-      >
+      <button title="Export run CSV" className="icon" disabled={!run?.rows.length} onClick={exportRun}>
         <Download />
       </button>
       <a

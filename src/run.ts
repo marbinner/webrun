@@ -21,6 +21,20 @@ export type Run = {
 }
 export const last = (r: Run) => r.rows.at(-1)?.t ?? 0
 export const runName = (id: number) => 'Run ' + String(id).padStart(2, '0')
+
+export const rankings = ['Lowest validation loss', 'Highest accuracy']
+// History and sweep tables use the same final measurements. Preserve input
+// order for ties and keep unfinished trials below runs with a score.
+export function rankRuns(runs: Run[], order: string) {
+  if (!rankings.includes(order)) return runs
+  function score(run: Run) {
+    const row = run.rows.at(-1)
+    const value = order === rankings[0] ? row?.val : row?.acc
+    if (status(run) !== 'Completed' || value == null || !Number.isFinite(value)) return Infinity
+    return order === rankings[0] ? value : -value
+  }
+  return [...runs].sort((a, b) => score(a) - score(b))
+}
 export function makeRun(id: number, c: Config): Run {
   return { id, c, rows: [], states: [], path: '', ms: 0, done: false, divergent: false }
 }

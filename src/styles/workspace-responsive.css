@@ -64,9 +64,6 @@
   }
 }
 @media (max-width: 1160px) {
-  .runbar .meta {
-    display: none;
-  }
   .topbar nav {
     gap: 16px;
   }
@@ -90,7 +87,19 @@
     font-size: 13px;
   }
 }
+@media (min-width: 1011px) {
+  .sidewrap.hidden-pane {
+    display: none;
+  }
+}
 @media (max-width: 1010px) {
+  .experiment .hide-sidebar,
+  .runbar .restore-sidebar {
+    display: none;
+  }
+  .experiment .close-sidebar {
+    display: flex;
+  }
   .sidewrap {
     display: none;
   }
@@ -119,9 +128,6 @@
   .brand {
     margin-right: 10px;
   }
-  .runbar .meta {
-    display: flex;
-  }
   .topbar > .icon:last-child {
     display: none;
   }
@@ -143,8 +149,11 @@
   .topbar nav.open {
     display: flex;
     position: absolute;
-    top: var(--top);
+    top: calc(var(--top) + 5px);
     height: auto;
+    max-height: calc(100dvh - var(--top) - 16px);
+    overflow: auto;
+    min-width: 203px;
     left: 10px;
     z-index: 40;
     background: #24252e;
@@ -153,16 +162,37 @@
     gap: 3px;
     border-radius: 8px;
     box-shadow: 0 12px 20px #0006;
+    border: 1px solid #434451;
+  }
+  .nav-backdrop {
+    display: block;
+    position: fixed;
+    inset: var(--top) 0 0;
+    z-index: 39;
+    background: #07081166;
   }
   .topbar nav.open button {
+    height: auto;
+    flex-shrink: 0;
+    border-radius: 5px;
     padding: 10px 15px;
     justify-content: flex-start;
   }
-  .runbar .meta {
+  .topbar nav.open .active {
+    background: #342b48;
+  }
+  .topbar nav.open .active:after {
     display: none;
   }
 }
 @media (max-width: 740px) {
+  .topbar nav.open .nav-extras {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid #3c3e48;
+    padding-top: 5px;
+    margin-top: 3px;
+  }
   :root {
     --pad: 12px;
     --gap: 12px;
@@ -192,8 +222,9 @@
   .timeline .icon:nth-child(5) {
     display: none;
   }
-  .timeline input {
+  .timeline input[type='range'] {
     margin: 0 7px;
+    min-width: 35px;
   }
   .step-label {
     margin: 0 5px;
@@ -214,6 +245,7 @@
     width: 25px;
   }
   .device,
+  .topbar > .icon:nth-last-child(2),
   .topbar .vr {
     display: none;
   }
@@ -244,13 +276,6 @@
   .formgrid {
     grid-template-columns: 1fr 1fr;
   }
-  .runs button {
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-  }
-  .runs button > svg {
-    display: none;
-  }
   .page-head {
     flex-wrap: wrap;
     min-height: auto;
@@ -262,23 +287,16 @@
   .page {
     overflow: visible;
   }
-  .hint [role='tooltip'] {
-    left: -115px;
-  }
   .enlarged {
     inset: 12% 3%;
   }
 }
 @media (max-width: 400px) {
-  .runbar .secondary svg,
-  .topbar > .icon:nth-last-child(2) {
+  .runbar .secondary svg {
     display: none;
   }
   .fieldkey {
     font-size: 10px;
-  }
-  .panel-top .hint {
-    display: none;
   }
   .status {
     gap: 3px;
@@ -291,5 +309,17 @@
   }
   .runbar .secondary {
     padding: 0 6px;
+  }
+  .runbar .config-mobile {
+    gap: 4px;
+    font-size: 11px;
+    padding: 3px;
+  }
+  .step-label {
+    gap: 2px;
+  }
+  .step-label button {
+    min-width: 30px;
+    padding: 0 3px;
   }
 }
