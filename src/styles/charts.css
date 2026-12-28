@@ -1,0 +1,238 @@
+.panel,
+.pane {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 17px 19px 15px;
+  position: relative;
+}
+.panel-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  min-height: 24px;
+}
+.panel-top .icon {
+  margin: -3px -4px -3px 0;
+  width: 25px;
+  height: 25px;
+}
+.panel-top .icon svg {
+  width: 15px;
+}
+.panel-top .pick {
+  font-size: 11px;
+}
+.pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #b7b9c4;
+  font-size: 12px;
+  padding: 3px 5px;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pick select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.pick:focus-within {
+  outline: 1px solid var(--accent);
+}
+.subtle {
+  font-size: 11px;
+  color: var(--muted);
+}
+.hint {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  color: #7d7f90;
+  cursor: help;
+}
+.hint [role='tooltip'] {
+  display: none;
+  position: absolute;
+  top: 21px;
+  left: -88px;
+  line-height: 1.55;
+  background: #2a2b35;
+  border: 1px solid #40414b;
+  color: #e3e4eb;
+  font-size: 12px;
+  font-weight: 400;
+  width: 230px;
+  padding: 10px 12px;
+  z-index: 9;
+  border-radius: 8px;
+  box-shadow: 0 5px 20px #0005;
+}
+.hint:hover span,
+.hint:focus span {
+  display: block;
+}
+.field,
+.plot {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  cursor: crosshair;
+}
+.field {
+  background: #14151c;
+  border-radius: 7px;
+}
+.field canvas {
+  position: absolute;
+  height: 100%;
+  width: 100%;
+}
+.fieldkey,
+.readings {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 17px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.fieldkey {
+  margin-top: 13px;
+  font-size: 11px;
+  gap: 5px 12px;
+}
+.legend {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  white-space: nowrap;
+}
+.legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.fieldkey b,
+.readings strong,
+.mono,
+.step-label b {
+  font-family: var(--mono);
+  font-weight: 480;
+  color: var(--ink);
+  letter-spacing: -0.025em;
+}
+.fieldkey b {
+  margin-left: 5px;
+  font-size: 12px;
+}
+.readings {
+  margin-bottom: 15px;
+  gap: 6px 18px;
+}
+.readings strong {
+  font-size: 15px;
+}
+.readings small {
+  color: var(--soft);
+  font: 10px var(--mono);
+}
+.plot {
+  touch-action: pan-y;
+  overflow: visible;
+}
+.plot svg {
+  display: block;
+  position: absolute;
+  overflow: visible;
+}
+.plot text,
+.ticktext {
+  font: 10px var(--mono);
+  fill: #9193a2;
+}
+.loading,
+.hoverstep {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 12px;
+  background: #21222b;
+  border: 1px solid var(--line);
+  padding: 5px 8px;
+  border-radius: 5px;
+  color: var(--muted);
+  pointer-events: none;
+  font-weight: 450;
+}
+.hoverstep {
+  top: 0;
+  transform: none;
+  font: 10px var(--mono);
+  color: var(--ink);
+}
+.timeline {
+  min-height: 70px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.timeline .replay {
+  height: 31px;
+  width: 31px;
+  background: #292735;
+  color: var(--accent);
+  border-radius: 50%;
+}
+.replay svg {
+  width: 14px;
+  height: 14px;
+}
+.step-label {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin-left: 12px;
+}
+.timeline input {
+  flex: 1;
+  appearance: none;
+  height: 5px;
+  margin: 0 14px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.timeline input::-webkit-slider-thumb {
+  appearance: none;
+  background: var(--accent);
+  height: 13px;
+  width: 13px;
+  border-radius: 100%;
+  box-shadow: 0 0 0 3px #ac84ff1a;
+}
+.timeline input::-moz-range-thumb {
+  border: none;
+  height: 13px;
+  width: 13px;
+  border-radius: 100%;
+  background: var(--accent);
+}
+.enlarged {
+  position: fixed;
+  inset: 8% 7%;
+  z-index: 35;
+  box-shadow: 0 0 0 150vmax #030407bb;
+}

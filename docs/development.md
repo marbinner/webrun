@@ -1,0 +1,38 @@
+# Working on Webrun
+
+Start with the [local setup](../README.md#develop-locally). The browser runs the whole experiment. The main thread owns the interface and run history. Workers train, inspect checkpoints and evaluate custom metrics.
+
+## Where to make a change
+
+| Change | Start here | What to check |
+| --- | --- | --- |
+| Experiment option or preset | [config.ts](../src/config.ts) | Defaults, registry constraints, imported configurations and expanded sweep axes |
+| Dataset or batch sampling | [data.ts](../src/data.ts) | Reproducible data, validation split and batch IDs at any step |
+| Architecture or objective | [graph.ts](../src/graph.ts) | Tensor shapes, parameter offsets, memory estimates and [equations](../src/setup.tsx) |
+| Tensor operation or precision | [abi.ts](../src/abi.ts), [Rust graph](../engine/src/graph.rs) and [engine.ts](../src/engine.ts) | Forward pass, adjoints, Hessian-vector products and checkpoint round trips |
+| WebGPU support | [gpu-layout.ts](../src/gpu-layout.ts), [gpu.ts](../src/gpu.ts) and [curvature.ts](../src/curvature.ts) | Compatibility checks, both shader command layouts and agreement with WASM |
+| Sweep policy | [sweep.ts](../src/sweep.ts) and [execution.ts](../src/execution.ts) | Trial IDs, reuse, memory estimates and tasks that may share one dispatch |
+| History and recovery | [run.ts](../src/run.ts), [storage.ts](../src/storage.ts) and [export.ts](../src/export.ts) | Forks, phase boundaries, saved checkpoints and exported measurements |
+| Observable | [observables.ts](../src/observables.ts), [trace.ts](../src/trace.ts) and [metrics.tsx](../src/metrics.tsx) | Formula validation, replay and whether recording changes training |
+| Monitoring panel | [Dashboard.tsx](../src/app/Dashboard.tsx), [plots.tsx](../src/plots.tsx) and [board.tsx](../src/board.tsx) | Stable panel IDs, saved order, collapse, compact and phone layouts |
+
+## Follow a run
+
+1. [main.tsx](../src/main.tsx) holds the editable draft separately from completed runs. `checked` applies the registry constraints. `validate` also checks custom expressions and compiles the graph.
+2. [useTraining](../src/app/useTraining.ts) sends the task list to [worker.ts](../src/worker.ts). The scheduler groups compatible tasks and selects [WASM](../src/cpu.ts) or [WebGPU](../src/train-gpu.ts). CPU sweeps can use additional [workers](../src/lane.ts). Changes to messages belong in [protocol.ts](../src/protocol.ts).
+3. Progress arrives in batches. `appendProgress` updates the run in place and the hook schedules a repaint. A sweep keeps display IDs in the original order while dispatching unfinished pilot trials first.
+4. [useInspection](../src/app/useInspection.ts) and [useTrace](../src/app/useTrace.ts) replay checkpoints in separate WASM instances. The inspector checks the run, step, tensor and tab before displaying a response. Between recorded WebGPU states, replay uses WASM and small floating-point differences can accumulate.
+
+## Invariants worth testing
+
+- A state at step `t` precedes update `t`. Extending a run retains its measured endpoint exactly once. A fork takes the state at that step and evaluates the boundary with the new configuration.
+- Checkpoint blocks contain parameters, optimizer moments and optional master weights. A transferred buffer is detached at the sender. Keep a separate copy when the sender still needs that state.
+- Operation codes and shader command fields are binary interfaces. Changing dropdown order must leave the numerical mapping unchanged. The Rust and TypeScript operation tables are checked against one another.
+- Training and curvature kernels share the first twelve command words. Both curvature paths use the [same Ritz residual and stopping rule](../engine/src/curve.rs).
+- A new configuration field that changes graph shape, kernel layout or evaluation cadence can affect both `estimateSweep` and `groupTasks`. Include test cases where only that field differs.
+
+## Checks
+
+Run `npm run check` for formatting, TypeScript and Rust lint checks. Run `node tests/domain.mjs` for sweep planning and run history without a browser. Run `npm test` for the production build, numerical references and browser checks. The [extended checks](../README.md#verify-and-publish) exercise a real GPU and the full sweep matrix.
+
+Keep generated WASM and site output out of the source branch. The [release script](../scripts/pages.sh) publishes the built files to `gh-pages`.

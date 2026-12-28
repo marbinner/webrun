@@ -1,23 +1,9 @@
 import source from './train.wgsl?raw'
-import { type Config, master, data, acts, batchIDs, lrAt } from './config'
+import { type Config, lrAt } from './config'
+import { data, batchIDs } from './data'
+import { denseLayout, chunk } from './gpu-layout'
 import { type Graph } from './graph'
 import { type State, type Row } from './engine'
-export function compatible(c: Config) {
-  return (
-    ['MLP', 'Linear', 'Deep linear'].includes(c.model) &&
-    ['FP32', 'BF16', 'BF16 + master', 'BF16 stochastic'].includes(c.precision) &&
-    c.actFormat === 'FP32' &&
-    c.gradFormat === 'FP32' &&
-    ['SGD', 'AdamW'].includes(c.optimizer) &&
-    c.loss !== 'Custom' &&
-    (c.model !== 'MLP' || [0, 1, 3, 5].includes(acts.indexOf(c.activation)))
-  )
-}
-const chunk = 16
-export function laneLimit(c: Config, g: Graph) {
-  const bytes = g.count * 48 + c.batch * (16 + 8 * c.width * c.depth + chunk * 12)
-  return Math.min(32, Math.floor(120e6 / bytes))
-}
 export async function device() {
   const adapter = await navigator.gpu?.requestAdapter()
   if (!adapter) throw Error('WebGPU is unavailable on this browser or device.')
@@ -51,7 +37,7 @@ export class GpuBatch {
   private resources: GPUBuffer[] = []
   private buffers: GPUBuffer[]
   private bindings: GPUBindGroup
-  private sets: number[] = []
+  private stepStride: number
   private plan: { pipe: number; x: number; y: number; offset: number }[] = []
   private samples
   private blocks: number
@@ -70,12 +56,13 @@ export class GpuBatch {
       lanes = configs.length
     const { layers: depth, count } = graph
     const b = c.batch
-    const features = 3 + (depth - 1) * c.width
-    this.blocks = master(c.precision) ? 4 : 3
+    const { features, blocks, storage, command } = denseLayout(c, graph, lanes, b)
+    this.blocks = blocks
     this.stateSize = count * lanes * this.blocks
     this.metricSize = lanes * (depth + 1) * 4
     this.samples = configs.map((c) => data(c))
     const stride = Math.max(256, dev.limits.minUniformBufferOffsetAlignment)
+    this.stepStride = (depth + 1) * stride
     const u = GPUBufferUsage
     const make = (size: number, usage = u.STORAGE | u.COPY_SRC | u.COPY_DST) => {
       const buf = dev.createBuffer({ size: size * 4, usage })
@@ -85,32 +72,11 @@ export class GpuBatch {
     const commands = new Uint32Array((chunk * (depth + 1) * stride) / 4)
     for (let slot = 0; slot < chunk; slot++) {
       for (let i = 0; i <= depth; i++) {
-        const j = Math.min(depth - 1, i),
-          w = graph.params[2 * j],
-          x = j === 0 ? 0 : 2 + (j - 1) * c.width
         const offset = (slot * (depth + 1) + i) * stride
         commands.set(
-          [
-            b,
-            lanes,
-            count,
-            features,
-            w.rows,
-            w.cols,
-            x,
-            x + w.rows,
-            w.offset,
-            i,
-            depth,
-            c.model === 'MLP' ? acts.indexOf(c.activation) : 5,
-            slot,
-            ['FP32', 'BF16', 'BF16 + master', 'BF16 stochastic'].indexOf(c.precision),
-            +(c.optimizer === 'AdamW'),
-            +(c.loss === 'MSE'),
-          ],
+          [...command(i), slot, storage, +(c.optimizer === 'AdamW'), +(c.loss === 'MSE')],
           offset / 4,
         )
-        if (slot === 0) this.sets.push(offset)
       }
     }
     const tile = (i: number) => i > 0 && i < depth - 1 && c.width >= 32 && b >= 16
@@ -120,7 +86,7 @@ export class GpuBatch {
         pipe: tile(i) ? pipe + 4 : pipe,
         x: Math.ceil(w / size),
         y: Math.ceil(h / size),
-        offset: this.sets[i],
+        offset: i * stride,
       })
     }
     for (let i = 0; i < depth; i++) matrix(0, graph.params[2 * i].cols, b, i)
@@ -133,11 +99,11 @@ export class GpuBatch {
           pipe: 2,
           x: Math.ceil(((w.rows + 1) * w.cols) / 128),
           y: 1,
-          offset: this.sets[i],
+          offset: i * stride,
         })
-      this.plan.push({ pipe: 3, x: 1, y: 1, offset: this.sets[i] })
+      this.plan.push({ pipe: 3, x: 1, y: 1, offset: i * stride })
     }
-    this.plan.push({ pipe: 3, x: 1, y: 1, offset: this.sets[depth] })
+    this.plan.push({ pipe: 3, x: 1, y: 1, offset: depth * stride })
     this.buffers = [
       make(commands.length, u.UNIFORM | u.COPY_DST),
       make(this.stateSize),
@@ -192,7 +158,7 @@ export class GpuBatch {
       })
       for (const op of this.plan) {
         pass.setPipeline(pipes[op.pipe])
-        pass.setBindGroup(0, this.bindings, [s * (this.sets.at(-1)! + this.sets[1]) + op.offset])
+        pass.setBindGroup(0, this.bindings, [s * this.stepStride + op.offset])
         pass.dispatchWorkgroups(op.x, op.y, lanes)
       }
     }

@@ -1,18 +1,10 @@
 import source from './curvature.wgsl?raw'
-import { type Config, acts, data, master } from './config'
+import type { Config } from './config'
+import { data } from './data'
+import { denseLayout } from './gpu-layout'
 import type { Graph } from './graph'
 import type { GPUContext } from './gpu'
 import type { Machine } from './engine'
-
-export function probeMemory(c: Config, g: Graph) {
-  if (!c.probe || c.probeFormat === 'FP64') return 0
-  const batch = c.probeSize || c.size
-  return (
-    16 * batch * (3 + (g.layers - 1) * c.width) +
-    12 * batch +
-    4 * g.count * (1 + Math.min(c.iters, g.count))
-  )
-}
 
 async function pipelines(ctx: GPUContext) {
   const { dev, group } = ctx
@@ -35,8 +27,8 @@ export async function createProbe(ctx: GPUContext, cs: Config[], g: Graph, state
     n = c.probeSize || c.size,
     depth = g.layers,
     count = g.count
-  const iters = Math.min(c.iters, count),
-    features = 3 + (depth - 1) * c.width
+  const iters = Math.min(c.iters, count)
+  const { features, blocks, command } = denseLayout(c, g, lanes, n)
   const stride = Math.max(256, dev.limits.minUniformBufferOffsetAlignment)
   if (!compiled.has(dev)) compiled.set(dev, pipelines(ctx))
   const pipes = await compiled.get(dev)!
@@ -53,29 +45,8 @@ export async function createProbe(ctx: GPUContext, cs: Config[], g: Graph, state
   for (let iter = 0; iter < iters; iter++) {
     const offset = (i: number) => (iter * depth + i) * stride
     for (let i = 0; i < depth; i++) {
-      const w = g.params[2 * i],
-        x = i === 0 ? 0 : 2 + (i - 1) * c.width
-      commands.set(
-        [
-          n,
-          lanes,
-          count,
-          features,
-          w.rows,
-          w.cols,
-          x,
-          x + w.rows,
-          w.offset,
-          i,
-          depth,
-          c.model === 'MLP' ? acts.indexOf(c.activation) : 5,
-          iter,
-          master(c.precision) ? 4 : 3,
-          iters,
-          +(c.loss === 'MSE'),
-        ],
-        offset(i) / 4,
-      )
+      const w = g.params[2 * i]
+      commands.set([...command(i), iter, blocks, iters, +(c.loss === 'MSE')], offset(i) / 4)
       plan.push([0, ceil(w.cols), ceil(n), offset(i)])
     }
     for (let i = depth - 1; i >= 0; i--) {

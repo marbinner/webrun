@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { Cpu, Play, Settings2, Download, Square } from 'lucide-react'
-import { type Config, base, compact, fmt } from './config'
-import { type Run, worker, elapsed, runName } from './run'
+import { type Config, base } from './config'
 import { type Profile, cpuLimit, memoryBudget } from './execution'
-import { compile } from './graph'
-import { validate, download, bytes } from './controls'
-import { compatible, laneLimit } from './gpu'
+import { download } from './export'
+import { compact, fmt, elapsed, bytes } from './format'
+import { compatible, laneLimit } from './gpu-layout'
+import { compile, validate } from './graph'
 import { Pick, Hint, palette } from './plots'
+import { type Trainer } from './protocol'
+import { type Run, runName } from './run'
+import { trainingWorker } from './workers'
 
 type Bench = {
   backend: string
@@ -106,7 +109,7 @@ export function Performance({
     [stage, progress] = useState(''),
     [error, fail] = useState(''),
     [source, select] = useState('Current run')
-  const runner = useRef<Worker | null>(null)
+  const runner = useRef<Trainer | null>(null)
   useEffect(() => () => runner.current?.terminate(), [])
   useEffect(() => {
     if (work === workloads[0]) {
@@ -158,7 +161,7 @@ export function Performance({
       const { backend, probes } = candidate
       progress(backend + ' · ' + (probes ? 'probes on' : 'probes off'))
       const t0 = performance.now()
-      const w = worker()
+      const w = trainingWorker()
       runner.current = w
       let loss = 0,
         completed = 0,
@@ -180,7 +183,7 @@ export function Performance({
             return
           }
           profile = d.profile
-          loss += d.rows.at(-1).loss
+          loss += d.rows.at(-1)!.loss
           completed++
         }
         if (d.type === 'end') {

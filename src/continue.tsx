@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Play } from 'lucide-react'
-import { type Config, lrAt, registry } from './config'
-import { Modal, validate } from './controls'
+import { type Config, lrAt, registry, limits } from './config'
+import { validate } from './graph'
 import { type Run, runName } from './run'
+import { Modal } from './ui'
 
 export function ContinueTraining({
   run,
@@ -29,7 +30,10 @@ export function ContinueTraining({
   try {
     if (!Number.isInteger(+amount) || +amount <= 0 || +amount > max)
       throw Error('Enter 1–' + max + ' additional steps.')
-    if (next.record === 'Full' && validate({ ...next, record: 'Checkpoints' }).traceBytes > 256e6)
+    if (
+      next.record === 'Full' &&
+      validate({ ...next, record: 'Checkpoints' }).traceBytes > limits.fullHistory
+    )
       next.record = 'Checkpoints'
     validate(next)
   } catch (e) {

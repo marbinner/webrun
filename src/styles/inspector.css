@@ -1,0 +1,230 @@
+.inspector {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 34%);
+  gap: var(--gap);
+  min-height: 515px;
+  flex: 1;
+}
+.graph,
+.tensor {
+  padding: 0;
+}
+.graph-head {
+  padding: 0 16px;
+  min-height: 52px;
+  border-bottom: 1px solid var(--border);
+}
+.graph-head .pick {
+  font-size: 11px;
+}
+.graph-scroll {
+  overflow: auto;
+  flex: 1;
+  cursor: grab;
+  touch-action: none;
+  background-image: radial-gradient(#333541 1px, transparent 1px);
+  background-size: 18px 18px;
+  background-color: #14151b;
+  border-radius: 0 0 12px 12px;
+}
+.graph-scroll:active {
+  cursor: grabbing;
+}
+.graph-area {
+  position: relative;
+  overflow: hidden;
+  margin: auto;
+}
+.tensor-node {
+  position: absolute;
+  flex-direction: column;
+  gap: 4px;
+  align-items: stretch;
+  border: 1px solid #444653;
+  box-shadow: 0 4px 10px #05060933;
+  border-radius: 9px;
+  overflow: hidden;
+  padding: 8px 12px;
+}
+.tensor-node > span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.tensor-node b {
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.tensor-node small {
+  font: 12px var(--mono);
+  color: #c5c5d1;
+}
+.tensor-node.selected,
+.tensor-node:hover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px #a990ff38;
+}
+.zoom {
+  position: absolute;
+  bottom: 15px;
+  left: 15px;
+  background: var(--input);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  gap: 4px;
+  padding: 3px;
+  font: 11px var(--mono);
+  box-shadow: 0 3px 15px #0004;
+}
+.tensor-body {
+  overflow: auto;
+  padding: 14px 16px;
+}
+.tensor-title {
+  margin: 13px 0 4px;
+}
+.tensor-title h2 {
+  overflow-wrap: anywhere;
+}
+.tensor-body .dim {
+  font-size: 11px;
+}
+.tensor-toolbar {
+  margin: 10px 0;
+}
+.tensor-toolbar .pick {
+  margin-right: auto;
+  background: var(--input);
+  color: var(--ink);
+}
+.tensorfield {
+  position: relative;
+}
+.tensorfield canvas {
+  width: 100%;
+  display: block;
+  height: 150px;
+  image-rendering: pixelated;
+  cursor: crosshair;
+  border-radius: 4px;
+}
+.tensorfield > div {
+  position: absolute;
+  border: 1px solid white;
+  height: 8px;
+  width: 8px;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 1px #111;
+  pointer-events: none;
+}
+.tensor-body .element {
+  margin: 8px 0 4px;
+  gap: 3px;
+}
+.element input[type='number'] {
+  width: 76px;
+  height: 28px;
+  font-size: 11px;
+}
+.stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  margin: 14px 0;
+  gap: 6px 15px;
+}
+.stats > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.stats b,
+.terms {
+  font: 11px var(--mono);
+}
+.stats small,
+.terms {
+  font-size: 11px;
+}
+.source {
+  font-size: 11px;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.node-links {
+  margin: 12px 0;
+}
+.node-links .link,
+.pin {
+  color: var(--accent);
+}
+.raw th,
+.raw td {
+  padding: 5px 3px;
+}
+.terms {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 135px;
+}
+summary {
+  cursor: pointer;
+}
+@media (max-width: 1160px) {
+  .graph-head {
+    padding: 7px 11px;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .graph-head h3 {
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 740px) {
+  .inspector {
+    display: flex;
+    flex-direction: column;
+    min-height: auto;
+  }
+  .graph {
+    height: 450px;
+  }
+  .tensor-body {
+    overflow: visible;
+  }
+}
+.hist {
+  margin: 12px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.hist > div {
+  height: 66px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: end;
+  gap: 2px;
+  margin: 8px 0 3px;
+}
+.hist i {
+  background: var(--accent);
+  flex: 1;
+}
+.hist > span {
+  display: flex;
+  justify-content: space-between;
+  font: 11px var(--mono);
+}
+.trace-panel {
+  margin-block: 15px;
+}
+.trace-panel .panel:not(.enlarged) {
+  height: 290px;
+  background: var(--sidebar);
+}
+.trace-panel .readings strong {
+  font-size: 12px;
+}

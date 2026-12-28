@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react'
 import { Sigma, ArrowRight, Download, X, Braces, Save, RefreshCw } from 'lucide-react'
 import {
   type Config,
-  type Axes,
   type Field,
   registry,
   expand,
@@ -11,103 +10,17 @@ import {
   full,
   pilot,
   study,
-  fmt,
-  compact,
-  base,
   checked,
 } from './config'
-import { type Run, status, summaryCSV } from './run'
-import { Primary, download, Modal, validate, bytes } from './controls'
+import { download, summaryCSV } from './export'
+import { fmt, compact, bytes } from './format'
+import { validate } from './graph'
 import { Pick, Hint, Plot, getSeries, palette } from './plots'
+import { type Run, status, makeRun } from './run'
+import { axesText, parsed, scores, summarize, estimateSweep } from './sweep'
+import { Primary, Modal } from './ui'
 
 const presets = ['Quick', 'Pilot', 'Full', 'Custom']
-const scores = [
-  'Validation loss',
-  'Training loss',
-  'Accuracy',
-  'Gradient norm',
-  'Hessian λmax',
-  'Stalled updates',
-  'Failure rate',
-  'Paired Δ loss',
-]
-const axesText = (axes: Axes) =>
-  Object.fromEntries(Object.entries(axes).map(([k, v]) => [k, v.join(', ')]))
-const parsed = (axes: Record<string, string>) =>
-  Object.fromEntries(
-    Object.entries(axes).map(([k, v]) => [
-      k,
-      v.split(',').map((x) => {
-        if (!x.trim()) throw Error('Enter values for ' + k)
-        return typeof base[k as Field] === 'string' ? x.trim() : Number(x.trim())
-      }),
-    ]),
-  ) as Axes
-
-function value(r: Run, score: string) {
-  const m = r.rows.at(-1)
-  if (!r.done || r.error) return
-  if (score === 'Failure rate') return Number(r.divergent)
-  if (r.divergent || !m) return
-  switch (score) {
-    case 'Training loss':
-      return m.loss
-    case 'Accuracy':
-      return m.acc
-    case 'Gradient norm':
-      return m.grad
-    case 'Hessian λmax':
-      return m.lambda
-    case 'Stalled updates':
-      return m.stalled
-    default:
-      return m.val
-  }
-}
-function summarize(rs: Run[], score: string, profile: string) {
-  let vals = rs.map((r) => value(r, score)).filter((x): x is number => x != null && Number.isFinite(x))
-  let incompletePairs = 0,
-    failedPairs = 0
-  if (score === 'Paired Δ loss') {
-    const pairs = new Map<string, Record<string, Run>>()
-    for (const r of rs) {
-      if (r.c.precision !== profile && r.c.precision !== 'FP32') continue
-      const { precision, ...other } = r.c,
-        key = JSON.stringify(other)
-      const entry = pairs.get(key) ?? {}
-      entry[precision] = r
-      pairs.set(key, entry)
-    }
-    vals = []
-    for (const pair of pairs.values()) {
-      if (Object.values(pair).some((r) => r.divergent || r.error)) {
-        failedPairs++
-        continue
-      }
-      const a = pair.FP32 && value(pair.FP32, 'Validation loss')
-      const b = pair[profile] && value(pair[profile], 'Validation loss')
-      if (a == null || b == null) incompletePairs++
-      else vals.push(b - a)
-    }
-  }
-  vals.sort((a, b) => a - b)
-  const n = vals.length
-  return {
-    median:
-      n === 0
-        ? undefined
-        : score === 'Failure rate'
-          ? vals.reduce((v, a) => v + a, 0) / n
-          : (vals[Math.floor((n - 1) / 2)] + vals[Math.floor(n / 2)]) / 2,
-    n,
-    incompletePairs,
-    failedPairs,
-    min: vals[0],
-    max: vals.at(-1),
-    done: rs.filter((r) => r.done).length,
-    failed: rs.filter((r) => r.divergent).length,
-  }
-}
 function TraceComparison({ runs }: { runs: Run[] }) {
   const [hover, move] = useState<number>(),
     [selected, step] = useState<number>()
@@ -449,7 +362,7 @@ interface Props {
   paused: boolean
   running: boolean
   active: number[]
-  start: (c: Config[], reuse: boolean) => void
+  start: (c: Config[], reuse: boolean, keep?: boolean) => void
   inspect: (r: Run) => void
   setup: (r: Run) => void
   pause: () => void
@@ -485,32 +398,8 @@ export function Sweeps({
     try {
       const axes = parsed(custom)
       const rows = expand(ref, axes)
-      let peak = 0,
-        layerSteps = 0
-      const cache = new Map<string, number>()
-      for (const c of rows) {
-        const key = JSON.stringify([
-          c.width,
-          c.depth,
-          c.size,
-          c.model,
-          c.precision,
-          c.probe,
-          c.iters,
-          c.probeFormat,
-          c.steps,
-          c.loss,
-          c.optimizer,
-        ])
-        if (!cache.has(key)) {
-          const g = validate({ ...c, record: 'Replay' })
-          cache.set(key, g.layers)
-          peak = Math.max(peak, g.bytes + g.probeBytes)
-        }
-        layerSteps += c.steps * (cache.get(key)! + 12)
-      }
-      if (layerSteps > 25e6) throw Error('This history is too large. Reduce steps or split the sweep.')
-      return { rows, peak }
+      const { peak, keep } = estimateSweep(rows)
+      return { rows, peak, keep }
     } catch (e) {
       return { error: (e as Error).message, rows: [], peak: 0 }
     }
@@ -529,14 +418,14 @@ export function Sweeps({
       ),
     )
   }
-  const current = group.length ? group : inputs.rows.map((c, i) => makeEmpty(i + 1, c))
+  const current = group.length ? group : inputs.rows.map((c, i) => makeRun(i + 1, c))
   const completed = group.filter((r) => r.done).length,
     diverged = group.filter((r) => r.divergent).length,
     errors = group.filter((r) => r.error).length
   const total = current.length
   function begin() {
     if (inputs.rows.length) {
-      start(inputs.rows, reuse)
+      start(inputs.rows, reuse, inputs.keep)
     }
   }
   function load() {
@@ -771,7 +660,4 @@ export function Sweeps({
       )}
     </>
   )
-}
-function makeEmpty(id: number, c: Config): Run {
-  return { id, c, rows: [], states: [], path: '', ms: 0, done: false, divergent: false }
 }

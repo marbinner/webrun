@@ -1,5 +1,6 @@
 import type { Profile } from './execution'
-import { type Config, type Field, registry, lrAt } from './config'
+import { type Config, limits } from './config'
+import type { Progress } from './protocol'
 import type { State, Row } from './engine'
 export type Run = {
   id: number
@@ -18,6 +19,7 @@ export type Run = {
   cancelled?: boolean
   ancestry?: { stop: number; c: Config; path?: string }[]
 }
+export const last = (r: Run) => r.rows.at(-1)?.t ?? 0
 export const runName = (id: number) => 'Run ' + String(id).padStart(2, '0')
 export function makeRun(id: number, c: Config): Run {
   return { id, c, rows: [], states: [], path: '', ms: 0, done: false, divergent: false }
@@ -36,115 +38,6 @@ export const status = (r: Run) =>
             : r.rows.length
               ? 'Running'
               : 'Queued'
-export const elapsed = (ms: number) =>
-  ms < 1000
-    ? Math.round(ms) + ' ms'
-    : ms < 60000
-      ? (ms / 1000).toFixed(2) + ' s'
-      : Math.floor(ms / 60000) + 'm ' + Math.floor((ms / 1000) % 60) + 's'
-export function csv(runs: Run[]) {
-  const keys = Object.keys(runs[0].c) as (keyof Config)[]
-  const columns = [
-    't',
-    'loss',
-    'val',
-    'acc',
-    'grad',
-    'weight',
-    'lambda',
-    'residual',
-    'iters',
-    'stalled',
-    'probePath',
-  ] as const
-  const quote = (s: unknown) =>
-    typeof s === 'string' ? '"' + s.replaceAll('"', '""') + '"' : String(s ?? '')
-  const lines = [
-    ['run', 'status', 'backend', ...keys, ...columns, 'layer_norms', 'learning_rate'].join(','),
-  ]
-  for (const r of runs) {
-    let start = '',
-      previous: Config | undefined
-    for (const m of r.rows) {
-      const c = configAt(r, m.t)
-      if (c !== previous) {
-        start = [
-          r.id,
-          status(r),
-          r.ancestry?.find((a) => m.t < a.stop)?.path ?? r.path,
-          ...keys.map((k) => c[k]),
-        ]
-          .map(quote)
-          .join(',')
-        previous = c
-      }
-      lines.push(
-        start +
-          ',' +
-          [
-            ...columns.map((k) => m[k]),
-            m.layers.join(' '),
-            m.t < (r.cancelled ? r.rows.at(-1)!.t : r.c.steps) ? lrAt(c, m.t) : '',
-          ].join(','),
-      )
-    }
-  }
-  return lines.join('\n')
-}
-export function summaryCSV(runs: Run[]) {
-  const primary: Field[] = ['dataset', 'width', 'depth', 'lr', 'momentum', 'seed', 'precision']
-  const axes = primary.concat(
-    (Object.keys(registry) as Field[]).filter(
-      (k) => !primary.includes(k) && runs.some((r) => r.c[k] !== runs[0].c[k]),
-    ),
-  )
-  const labels = [
-    'id',
-    ...axes,
-    'status',
-    'backend_used',
-    'step',
-    'train_loss',
-    'validation_loss',
-    'validation_accuracy',
-    'gradient_norm',
-    'stalled_fraction',
-    'elapsed_ms',
-    'hessian_lambda_max',
-    'lanczos_residual',
-    'weight_norm',
-    'probe_backend',
-    'lanes',
-    'workers',
-  ]
-  return [
-    labels.join(','),
-    ...runs.map((r) => {
-      const t = r.rows.at(-1)
-      return [
-        r.id,
-        ...axes.map((k) => r.c[k]),
-        status(r),
-        r.path,
-        t?.t,
-        t?.loss,
-        t?.val,
-        t?.acc,
-        t?.grad,
-        t?.stalled,
-        r.ms,
-        t?.lambda,
-        t?.residual,
-        t?.weight,
-        t?.probePath,
-        r.profile?.lanes,
-        r.profile?.threads,
-      ].join(',')
-    }),
-  ].join('\n')
-}
-export const worker = () => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
-
 // Configurations are immutable. A phase owns the update interval [start, stop).
 // The state at a boundary is shared, but the next update uses the new policy.
 export function phases(r: Run) {
@@ -183,4 +76,52 @@ export function combineProfile(before: Profile | undefined, current: Profile) {
     next[k] += before[k]
   next.reason = 'Continued from checkpoint'
   return next
+}
+
+export function forkRun(id: number, c: Config, parent: Run, from: State) {
+  const r = makeRun(id, c)
+  r.parent = parent.id
+  r.fork = from.t
+  r.ancestry = (parent.ancestry ?? []).filter((a) => a.stop <= from.t)
+  if (from.t > 0 && r.ancestry.at(-1)?.stop !== from.t) {
+    const phase = parent.ancestry?.find((a) => from.t < a.stop)
+    r.ancestry.push({ stop: from.t, c: phase?.c ?? parent.c, path: phase?.path ?? parent.path })
+  }
+  r.rows = parent.rows.filter((m) => m.t < from.t)
+  r.states = parent.states.filter((s) => s.t < from.t)
+
+  return r
+}
+
+export function rememberRun(old: Run[], run: Run, traceBytes: number, parent?: Run) {
+  let size = run.c.record === 'Full' ? traceBytes : Math.min(traceBytes, limits.checkpoints)
+  const retained = old.filter((previous, i) => {
+    size += previous.states.reduce((sum, s) => sum + s.buf.byteLength, 0)
+    return previous === parent || (i < limits.recentRuns - 1 && size <= limits.recentHistory)
+  })
+  return [run, ...retained]
+}
+
+// An extension keeps the endpoint already measured by the previous run.
+// A fork evaluates that same step under the new configuration.
+export function restartRun(r: Run, start?: State, previous?: Run) {
+  const boundary = start?.t ?? 0
+  const retain = ({ t }: { t: number }) => (previous ? t <= boundary : t < boundary)
+  r.rows = r.rows.filter(retain)
+  r.states = r.states.filter(retain)
+  r.done = false
+  r.divergent = false
+}
+
+export function appendProgress(r: Run, d: Progress, previous?: Run) {
+  const boundary = previous && last(previous)
+  const duplicate = boundary !== undefined && d.rows[0]?.t === boundary
+  r.rows.push(...(duplicate ? d.rows.slice(1) : d.rows))
+  r.states.push(...(duplicate ? d.states.filter((s) => s.t !== boundary) : d.states))
+  r.profile = combineProfile(previous?.profile, d.profile)
+  r.path = d.path
+  r.ms = d.ms + (previous?.ms ?? 0)
+  r.done = d.done
+  r.cancelled = d.cancelled
+  r.divergent = d.divergent
 }

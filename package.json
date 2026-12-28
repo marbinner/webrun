@@ -10,7 +10,8 @@
     "deploy": "npm run build && bash scripts/pages.sh",
     "preview": "vite preview",
     "benchmark": "npm run build && node tests/benchmark.mjs",
-    "test": "cargo test --manifest-path engine/Cargo.toml && npm run build && node tests/reference.mjs && node tests/engine.mjs && node tests/browser.mjs"
+    "test": "cargo test --manifest-path engine/Cargo.toml && npm run build && node tests/reference.mjs && node tests/domain.mjs && node tests/engine.mjs && node tests/browser.mjs",
+    "check": "prettier --check src \"tests/*.mjs\" \"scripts/*.mjs\" package.json tsconfig.json vite.config.ts && tsc --noEmit && cargo fmt --manifest-path engine/Cargo.toml --check && cargo clippy --manifest-path engine/Cargo.toml --all-targets -- -D warnings"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.5",

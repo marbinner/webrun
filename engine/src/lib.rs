@@ -16,7 +16,9 @@ struct State {
     scratch: Vec<f64>,
     probe: [f64; 3],
 }
-thread_local! {static STATE:RefCell<State>=RefCell::new(State::default());}
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State::default());
+}
 macro_rules! using {
     ($g:ident,$ex:expr) => {
         STATE.with(|s| {
@@ -118,8 +120,6 @@ pub extern "C" fn curvature(n: usize, iters: usize) -> usize {
         state.probe.as_ptr() as usize
     })
 }
-#[cfg(test)]
-mod tests;
 #[no_mangle]
 pub extern "C" fn sumsq(i: usize, kind: u32, n: usize) -> f64 {
     using!(g, {
@@ -158,22 +158,13 @@ pub extern "C" fn hvp(n: usize) -> usize {
 pub extern "C" fn ritz(n: usize) -> usize {
     STATE.with(|s| {
         let mut state = s.borrow_mut();
-        let mut diag = Vec::new();
-        let mut off = Vec::new();
-        for i in 0..n {
-            diag.push(state.scratch[2 * i]);
-            let beta = state.scratch[2 * i + 1];
-            let (lambda, tail) = curve::eigen(&diag, &off);
-            let residual = beta * tail;
-            state.probe = [lambda, residual, (i + 1) as f64];
-            if !beta.is_finite()
-                || beta < 1e-10
-                || (i >= 3 && residual < 1e-4 * lambda.abs().max(1e-6))
-            {
+        let mut projection = curve::Projection::default();
+        for pair in state.scratch[..2 * n].chunks_exact(2) {
+            if projection.push(pair[0], pair[1]) {
                 break;
             }
-            off.push(beta);
         }
+        state.probe = projection.result;
         state.probe.as_ptr() as usize
     })
 }
@@ -189,3 +180,6 @@ pub extern "C" fn capture(enabled: u32) -> usize {
         g.edge.as_ptr() as usize
     })
 }
+
+#[cfg(test)]
+mod tests;

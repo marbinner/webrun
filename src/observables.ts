@@ -1,12 +1,15 @@
+import { Op, BufferKind } from './abi'
 import type { Floats, Machine } from './engine'
 import type { Tensor, Graph } from './graph'
-import { batchIDs, master, storedAs } from './config'
+import { batchIDs } from './data'
+import { master, storedAs } from './config'
 
 // Expressions are parsed into a bounded tree. Only these arithmetic operations,
 // reductions and graph reads exist in the language.
 type Expr = { key: string; args: Expr[] }
 type Value = number | Floats
-export const symbolFor = (p: Tensor) => (p.op === 1 && /^[Wb]\d+$/.test(p.name) ? p.name : 'T' + p.id)
+export const symbolFor = (p: Tensor) =>
+  p.op === Op.PARAM && /^[Wb]\d+$/.test(p.name) ? p.name : 'T' + p.id
 const unary = [
   'grad',
   'momentum',
@@ -195,9 +198,10 @@ export function measurement(m: Machine, t: number) {
     const tag = [p.id, kind, slot].join('/')
     const cached = cache.get(tag)
     if (cached) return cached
-    const param = p.op === 1
+    const param = p.op === Op.PARAM
     let out: Floats
-    if (kind === 'value' || kind === 'grad') out = m.view(p, kind === 'grad' ? 1 : 0, c.batch).slice()
+    if (kind === 'value' || kind === 'grad')
+      out = m.view(p, kind === 'grad' ? BufferKind.Gradient : BufferKind.Value, c.batch).slice()
     else {
       requireThat(param, kind + ' needs a trainable weight or bias.')
       if (kind === 'samplegrad') {
@@ -207,7 +211,7 @@ export function measurement(m: Machine, t: number) {
         )
         m.feed(m.train, [batchIDs(c, t)[slot]])
         m.w.run(1, g.nodes.length - 1, 1)
-        out = m.view(p, 1).slice()
+        out = m.view(p, BufferKind.Gradient).slice()
         m.grad(t)
       } else if (kind === 'update' || kind === 'stored_update') {
         if (!proposed || !stored) {
@@ -234,7 +238,16 @@ export function measurement(m: Machine, t: number) {
             ['AdamW', 'RMSProp', 'AdaGrad'].includes(c.optimizer),
             'No second moment for this optimizer.',
           )
-        out = m.view(p, kind === 'master' ? 4 : kind === 'momentum' ? 2 : 3).slice()
+        out = m
+          .view(
+            p,
+            kind === 'master'
+              ? BufferKind.Master
+              : kind === 'momentum'
+                ? BufferKind.Momentum
+                : BufferKind.SecondMoment,
+          )
+          .slice()
       }
     }
     cache.set(tag, out)
@@ -273,7 +286,11 @@ export function measurement(m: Machine, t: number) {
             'Invalid consumer or edge index.',
           )
           const ptr = m.w.edge(next, slot, c.batch)
-          return new m.Array(m.w.memory.buffer, ptr, m.view(p, 1, c.batch).length).slice()
+          return new m.Array(
+            m.w.memory.buffer,
+            ptr,
+            m.view(p, BufferKind.Gradient, c.batch).length,
+          ).slice()
         }
         return read(p, key, args.length === 2 ? scalar(visit(args[1])) : 0)
       }

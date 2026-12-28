@@ -1,0 +1,73 @@
+/* Keep chart sizes independent of the saved order, folds and enlarged view. */
+.compact-panels .board {
+  --gap: 9px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+}
+.compact-panels .board .panel:not(.enlarged) {
+  padding: 9px 12px;
+  border-radius: 9px;
+}
+.compact-panels .board-tile:not(.collapsed) .panel:not(.enlarged) {
+  height: 184px;
+}
+.compact-panels .panel:not(.enlarged) .panel-top {
+  gap: 4px;
+  min-height: 22px;
+  margin-bottom: 5px;
+}
+.compact-panels .collapsed .panel:not(.enlarged) .panel-top {
+  margin-bottom: 0;
+}
+.compact-panels .panel:not(.enlarged) h3 {
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.compact-panels .panel-top .subtle {
+  white-space: nowrap;
+}
+.compact-panels .panel:not(.enlarged) .pick {
+  gap: 1px;
+  padding: 2px;
+}
+.compact-panels .panel:not(.enlarged) .readings {
+  font-size: 11px;
+  gap: 3px 10px;
+  margin-bottom: 4px;
+  max-height: 41px;
+  overflow: auto;
+}
+.compact-panels .panel:not(.enlarged) .readings strong {
+  font-size: 12px;
+}
+.compact-panels .panel:not(.enlarged) .legend {
+  gap: 4px;
+}
+.compact-panels .panel:not(.enlarged) .fieldkey {
+  margin-top: 6px;
+  gap: 6px;
+  font-size: 10px;
+}
+@media (min-width: 741px) {
+  .compact-panels {
+    --bar-height: 52px;
+  }
+  .compact-panels .runbar,
+  .compact-panels .timeline {
+    min-height: var(--bar-height);
+  }
+  /* Fit three rows between the run controls and the timeline. */
+  .compact-panels .board {
+    --row-height: calc((100dvh - var(--top) - 2 * var(--bar-height)) / 3 - var(--gap) - 1px);
+  }
+  .compact-panels .metric-grid {
+    --caption-space: 49px;
+  }
+  .compact-panels .board-tile:not(.collapsed) .panel:not(.enlarged) {
+    height: clamp(168px, calc(var(--row-height) - var(--caption-space, 0px)), 235px);
+  }
+}

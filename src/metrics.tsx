@@ -1,5 +1,4 @@
-import { Board } from './board'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   Download,
   Pin,
@@ -9,104 +8,20 @@ import {
   ChartNoAxesCombined,
   SlidersHorizontal,
 } from 'lucide-react'
-import type { Graph, Tensor } from './graph'
-import { type Run, runName } from './run'
-import { parseMetric, symbolFor } from './observables'
-import { download, Modal } from './controls'
-import { Plot, palette, mint, Pick } from './plots'
+import { Op } from './abi'
+import { type Metric, type Trace, expandMetric } from './app/useTrace'
+import { Board } from './board'
 import { type Config } from './config'
-
-export type Metric = { name: string; expr: string }
-type Result = {
-  ys: (number | undefined)[]
-  low?: (number | undefined)[]
-  high?: (number | undefined)[]
-  error?: string
-}
-function expandMetric(expr: string) {
-  const inner = expr.trim().match(/^distribution\((.+)\)$/)?.[1]
-  return inner ? [0.5, 0.1, 0.9].map((q) => 'quantile(' + inner + ', ' + q + ')') : [expr]
-}
-type Trace = { data: Result[]; percent: number; error?: string }
-const memo = new WeakMap<Run, { key: string; trace: Trace }>()
-export function useTrace(r: Run | undefined, metrics: Metric[], stride: number, enabled: boolean) {
-  const [result, set] = useState<Trace>()
-  const last = r?.rows.at(-1)?.t ?? 0
-  useEffect(() => {
-    set(undefined)
-    if (!r || !enabled || !metrics.length || !r.states.length || (!r.done && !r.cancelled)) return
-    const dimensions = metrics.map((p) => expandMetric(p.expr))
-    const formulas = dimensions.flat()
-    const key = JSON.stringify([last, stride, dimensions])
-    const hit = memo.get(r)
-    if (hit?.key === key) {
-      set(hit.trace)
-      return
-    }
-    const trace: Trace = {
-      data: dimensions.map((d) => (d.length > 1 ? { ys: [], low: [], high: [] } : { ys: [] })),
-      percent: 0,
-    }
-    const groups: { from: number; steps: number[]; c: Config }[] = []
-    let from = 0
-    for (let t = 0; ; t = Math.min(last, t + stride)) {
-      while (from + 1 < r.states.length && r.states[from + 1].t <= t) from++
-      if (groups.at(-1)?.from !== from)
-        groups.push({ from, steps: [], c: r.ancestry?.find((a) => t < a.stop)?.c ?? r.c })
-      groups.at(-1)!.steps.push(t)
-      if (t === last) break
-    }
-    const w = new Worker(new URL('./trace.ts', import.meta.url), { type: 'module' })
-    let next = 0,
-      paint = 0
-    function advance() {
-      const { from, steps, c } = groups[next]
-      w.postMessage({ c, formulas, state: r!.states[from], steps })
-    }
-    function fail(message: string) {
-      set({ ...trace, error: message })
-      w.terminate()
-    }
-    w.onerror = (e) => fail(e.message)
-    w.onmessage = ({ data }) => {
-      if (data.error) {
-        fail(data.error)
-        return
-      }
-      for (const { t, values } of data.rows) {
-        let j = 0
-        for (const s of trace.data) {
-          for (const target of [s.ys, s.low, s.high]) {
-            if (!target) continue
-            const value = values[j++]
-            if (typeof value === 'string') s.error = value
-            else target[t] = value
-          }
-        }
-      }
-      next++
-      trace.percent = (100 * next) / groups.length
-      if (next === groups.length) {
-        memo.set(r, { key, trace })
-        set({ ...trace })
-        w.terminate()
-      } else {
-        if (performance.now() - paint > 100) {
-          paint = performance.now()
-          set({ ...trace })
-        }
-        advance()
-      }
-    }
-    advance()
-    return () => w.terminate()
-  }, [r, metrics, enabled, stride, last, r?.done, r?.cancelled])
-  return result
-}
+import { download } from './export'
+import { type Graph, type Tensor } from './graph'
+import { parseMetric, symbolFor } from './observables'
+import { Plot, palette, mint, Pick } from './plots'
+import { type Run, runName } from './run'
+import { Modal } from './ui'
 
 export function recipes(p: Tensor, c: Config): Metric[] {
   const x = symbolFor(p),
-    weight = p.op === 1
+    weight = p.op === Op.PARAM
   const all = [
     { name: 'Gradient norm', expr: `norm(grad(${x}))` },
     { name: 'Value RMS', expr: `rms(${x})` },

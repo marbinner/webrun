@@ -1,46 +1,46 @@
-import { type Config, master } from './config'
-// op numbers match engine/src/graph.rs
-export const ops = [
-  'Input',
-  'Parameter',
-  'MatMul',
-  'Add',
-  'Multiply',
-  'Tanh',
-  'ReLU',
-  'Sigmoid',
-  'SiLU',
-  'Sin',
-  'Identity',
-  'Layer norm',
-  'Softmax',
-  'Scaled QKᵀ',
-  'Attention × V',
-  'Mean pool',
-  '1D patches',
-  'Logit BCE',
-  'Square',
-  'Mean',
-  'Negate',
-  'Exp',
-  'Log',
+import { type Config, master, checked, registry, limits } from './config'
+import { Op, ops, activationOps, checkpointBlocks } from './abi'
+
+const activations = Object.entries(activationOps).map(([name, op]): [string, Op] => [
+  name.toLowerCase(),
+  op,
+])
+const functions: [string, Op][] = [
+  ['norm', Op.NORM],
+  ['softmax', Op.SOFTMAX],
+  ['square', Op.SQUARE],
+  ['neg', Op.NEG],
+  ['exp', Op.EXP],
+  ['log', Op.LOG],
 ]
+const unaryOps = new Map([...activations, ...functions])
+export const graphOperations = [
+  'dense',
+  ...activations.map(([name]) => name),
+  'add',
+  'mul',
+  ...functions.map(([name]) => name),
+]
+
 export interface Tensor {
   id: number
   name: string
-  op: number
+  op: Op
   from: number[]
   rows: number
   cols: number
   layer: number
   offset: number
 }
+// The memory estimator must use the same tensor capacity as the WASM allocator.
+export const batchCapacity = (c: Config) => Math.max(512, c.size)
+
 export function compile(c: Config) {
   const nodes: Tensor[] = [],
     params: Tensor[] = []
   let count = 0,
     layer = 0
-  function emit(name: string, op: number, rows: number, cols: number, ...sources: Tensor[]) {
+  function emit(name: string, op: Op, rows: number, cols: number, ...sources: Tensor[]) {
     if (!Number.isInteger(cols) || cols < 1 || cols > 16384 || nodes.length > 300)
       throw Error('Invalid tensor shape or graph too large')
     const node = {
@@ -53,30 +53,30 @@ export function compile(c: Config) {
       layer,
       offset: count,
     }
-    if (op === 1) {
+    if (op === Op.PARAM) {
       params.push(node)
       count += rows * cols
     }
     nodes.push(node)
     return node
   }
-  const unary = (op: number, a: Tensor, name = ops[op]) => emit(name, op, a.rows, a.cols, a)
-  function binary(op: number, a: Tensor, b: Tensor) {
+  const unary = (op: Op, a: Tensor, name = ops[op]) => emit(name, op, a.rows, a.cols, a)
+  function binary(op: Op, a: Tensor, b: Tensor) {
     if (a.rows !== b.rows || a.cols !== b.cols) throw Error(ops[op] + ' expects matching shapes')
     return emit(ops[op], op, a.rows, a.cols, a, b)
   }
   function dense(x: Tensor, width: number, name = 'Dense ' + (layer + 1)) {
     layer++
-    const w = emit('W' + layer, 1, x.cols, width)
-    const mm = emit(name, 2, x.rows, width, x, w)
-    const b = emit('b' + layer, 1, 1, width)
-    return emit('Bias ' + layer, 3, x.rows, width, mm, b)
+    const w = emit('W' + layer, Op.PARAM, x.cols, width)
+    const mm = emit(name, Op.MM, x.rows, width, x, w)
+    const b = emit('b' + layer, Op.PARAM, 1, width)
+    return emit('Bias ' + layer, Op.ADD, x.rows, width, mm, b)
   }
   function activate(x: Tensor) {
-    return unary(ops.indexOf(c.activation), x)
+    return unary(activationOps[c.activation as keyof typeof activationOps], x)
   }
-  const x = emit('Features', 0, 1, 2),
-    target = emit('Labels', 0, 1, 1)
+  const x = emit('Features', Op.INPUT, 1, 2),
+    target = emit('Labels', Op.INPUT, 1, 1)
   const env = new Map<string, Tensor>([['x', x]])
   function parse(expr: string) {
     const tokens = expr.match(/[a-zA-Z_]\w*|\d+|[^\s]/g) ?? []
@@ -95,18 +95,14 @@ export function compile(c: Config) {
       if (token === 'dense') {
         eat(',')
         const w = Number(tokens[at++])
-        if (w > 4096) throw Error('Maximum layer width is 4096')
+        if (w > registry.width.max) throw Error('Maximum layer width is ' + registry.width.max)
         z = dense(a, w)
       } else if (token === 'add' || token === 'mul') {
         eat(',')
-        z = binary(token === 'add' ? 3 : 4, a, rec(depth + 1))
+        z = binary(token === 'add' ? Op.ADD : Op.MUL, a, rec(depth + 1))
       } else {
-        const u = ['tanh', 'relu', 'sigmoid', 'silu', 'sin', 'identity', 'norm', 'softmax'].indexOf(
-          token,
-        )
-        const op =
-          u >= 0 ? 5 + u : ({ neg: 20, square: 18, exp: 21, log: 22 } as Record<string, number>)[token]
-        if (!Number.isInteger(op)) throw Error('Unknown function ' + token)
+        const op = unaryOps.get(token)
+        if (op === undefined) throw Error('Unknown function ' + token)
         z = unary(op, a)
       }
       eat(')')
@@ -132,35 +128,35 @@ export function compile(c: Config) {
     if (!env.has('out')) throw Error('End the model with out = dense(…, 1)')
     h = env.get('out')!
   } else {
-    if (c.model === 'CNN' || c.model === 'Transformer') h = emit('2 tokens', 10, 2, 1, x)
+    if (c.model === 'CNN' || c.model === 'Transformer') h = emit('2 tokens', Op.ID, 2, 1, x)
     if (c.model === 'Transformer') {
       // Each coordinate is a separate token with a learned positional embedding.
       h = dense(h, c.width, 'Embedding')
-      h = emit('Position', 3, 2, c.width, h, emit('Position table', 1, 2, c.width))
+      h = emit('Position', Op.ADD, 2, c.width, h, emit('Position table', Op.PARAM, 2, c.width))
     }
     for (let i = 0; i < c.depth && c.model !== 'Linear'; i++) {
       const prev = h
       if (c.model === 'Transformer') {
-        const n = unary(11, h),
+        const n = unary(Op.NORM, h),
           q = dense(n, c.width, 'Query'),
           k = dense(n, c.width, 'Key'),
           v = dense(n, c.width, 'Value')
-        const probs = unary(12, emit('Scaled QKᵀ', 13, 2, 2, q, k))
-        const mixed = emit('Attention', 14, 2, c.width, probs, v)
-        const res = binary(3, prev, dense(mixed, c.width, 'Projection'))
+        const probs = unary(Op.SOFTMAX, emit('Scaled QKᵀ', Op.SCORES, 2, 2, q, k))
+        const mixed = emit('Attention', Op.MIX, 2, c.width, probs, v)
+        const res = binary(Op.ADD, prev, dense(mixed, c.width, 'Projection'))
         h = binary(
-          3,
+          Op.ADD,
           res,
-          dense(activate(dense(unary(11, res), 2 * c.width, 'Expand')), c.width, 'Contract'),
+          dense(activate(dense(unary(Op.NORM, res), 2 * c.width, 'Expand')), c.width, 'Contract'),
         )
       } else {
-        if (c.model === 'CNN') h = emit('1D patches', 16, 2, h.cols * 3, h)
+        if (c.model === 'CNN') h = emit('1D patches', Op.PATCH, 2, h.cols * 3, h)
         h = dense(h, c.width)
         if (c.model !== 'Deep linear') h = activate(h)
-        if (c.model === 'Residual' && i > 0) h = binary(3, h, prev)
+        if (c.model === 'Residual' && i > 0) h = binary(Op.ADD, h, prev)
       }
     }
-    if (h.rows > 1) h = emit('Token mean', 15, 1, h.cols, h)
+    if (h.rows > 1) h = emit('Token mean', Op.POOL, 1, h.cols, h)
     h = dense(h, 1, 'Readout')
   }
   if (h.rows !== 1 || h.cols !== 1 || !count)
@@ -173,14 +169,15 @@ export function compile(c: Config) {
     c.loss === 'Custom'
       ? parse(c.objective)
       : c.loss === 'MSE'
-        ? unary(18, binary(3, unary(7, h), unary(20, target)))
-        : binary(17, h, target)
+        ? unary(Op.SQUARE, binary(Op.ADD, unary(Op.SIGMOID, h), unary(Op.NEG, target)))
+        : binary(Op.BCE, h, target)
   if (cost.cols !== 1 || cost.rows !== 1) throw Error('Objective must return one value per example')
-  emit('Mean loss', 19, 1, 1, cost)
-  const batch = Math.max(512, c.size),
+  emit('Mean loss', Op.MEAN, 1, 1, cost)
+  const batch = batchCapacity(c),
     scalar = c.precision === 'FP64' ? 8 : 4
   const floats = nodes.reduce(
-    (t, node) => t + node.rows * node.cols * (node.op === 1 ? 4 : node.op === 19 ? 2 : 2 * batch),
+    (t, node) =>
+      t + node.rows * node.cols * (node.op === Op.PARAM ? 4 : node.op === Op.MEAN ? 2 : 2 * batch),
     0,
   )
   const bytes = (floats + (master(c.precision) ? count : 0)) * scalar
@@ -188,12 +185,13 @@ export function compile(c: Config) {
   const probeBytes = c.probe
     ? floats * probeScalar * (probeScalar === scalar ? 2 : 3) + count * 8 * (c.iters + 3)
     : 0
-  const traceBytes = count * scalar * (master(c.precision) ? 4 : 3) * (c.steps + 1)
-  if (bytes + probeBytes > 1250e6)
+  const stateBytes = count * scalar * checkpointBlocks(master(c.precision)).length
+  const traceBytes = stateBytes * (c.steps + 1)
+  if (bytes + probeBytes > limits.graph)
     throw Error('Graph and probes exceed 1.25 GB. Lower width, depth, samples or Lanczos iterations.')
-  if (c.record === 'Full' && traceBytes > 256e6)
+  if (c.record === 'Full' && traceBytes > limits.fullHistory)
     throw Error('Full history exceeds 256 MB. Choose checkpoints or replay.')
-  return { nodes, params, count, output, layers: layer, bytes, traceBytes, probeBytes }
+  return { nodes, params, count, output, layers: layer, bytes, stateBytes, traceBytes, probeBytes }
 }
 export type Graph = ReturnType<typeof compile>
 export function customUpdate(expr: string) {
@@ -236,4 +234,10 @@ export function customUpdate(expr: string) {
   const f = parse()
   if (i !== ts.length) throw Error('Unexpected token in update')
   return f
+}
+
+export function validate(input: unknown) {
+  const c = checked(input)
+  if (c.optimizer === 'Custom') customUpdate(c.update)
+  return compile(c)
 }

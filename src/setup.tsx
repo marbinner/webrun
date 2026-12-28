@@ -1,11 +1,13 @@
 import { memo, useState, useMemo } from 'react'
+import { Pin, PinOff, Download } from 'lucide-react'
+import { Op, ops } from './abi'
+import { type Config, precisionInfo, lrAt, master } from './config'
+import { download } from './export'
+import { validate, type Graph, type Tensor } from './graph'
+import { type Run, runName, phases } from './run'
+import { Modal } from './ui'
 import katex from 'katex'
 import 'katex/dist/katex-swap.min.css'
-import { Pin, PinOff, Download } from 'lucide-react'
-import { Modal, validate, download } from './controls'
-import { type Config, precisionInfo, lrAt, master } from './config'
-import { type Graph, type Tensor, ops } from './graph'
-import { type Run, runName, phases } from './run'
 
 const tex = String.raw
 const Eq = memo(function Equation({ children }: { children: string }) {
@@ -18,40 +20,38 @@ function num(n: number) {
   return e ? tex`${x}\cdot 10^{${Number(e)}}` : x
 }
 function ref(p: Tensor) {
-  if (!p.op) return p.id ? 'y' : 'x'
-  if (p.op === 1) return p.name === 'Position table' ? 'P' : p.name[0] + '_{' + p.layer + '}'
+  if (p.op === Op.INPUT) return p.id ? 'y' : 'x'
+  if (p.op === Op.PARAM) return p.name === 'Position table' ? 'P' : p.name[0] + '_{' + p.layer + '}'
   return 'T_{' + p.id + '}'
 }
 function expression(g: Graph, p: Tensor) {
   const [a, b] = p.from.map((id) => ref(g.nodes[id]))
   const name = ref(p)
   const shape = tex`\mathbb R^{${p.rows}\times ${p.cols}}`
-  if (p.op <= 1) return tex`${name}\in ${shape}`
-  const forms = [
-    '',
-    '',
-    tex`${a}\,${b}`,
-    tex`${a}+${b}`,
-    tex`${a}\odot ${b}`,
-    tex`\tanh(${a})`,
-    tex`\max(0,${a})`,
-    tex`\sigma(${a})`,
-    tex`${a}\odot\sigma(${a})`,
-    tex`\sin(${a})`,
-    tex`\operatorname{reshape}_{${p.rows}\times ${p.cols}}(${a})`,
-    tex`\operatorname{LN}_{10^{-5}}(${a})`,
-    tex`\operatorname{softmax}(${a})`,
-    tex`${a}\,${b}^{\top}/\sqrt{${g.nodes[p.from[0]]?.cols}}`,
-    tex`${a}\,${b}`,
-    tex`\operatorname{mean}_{\text{tokens}}(${a})`,
-    tex`\operatorname{patch}_{3,\,\text{zero}}(${a})`,
-    tex`\log(1+e^{${a}})-${b}${a}`,
-    tex`(${a})^2`,
-    tex`\operatorname{mean}_{B}(${a})`,
-    tex`-${a}`,
-    tex`\exp(${a})`,
-    tex`\log(${a})`,
-  ]
+  if (p.op === Op.INPUT || p.op === Op.PARAM) return tex`${name}\in ${shape}`
+  const forms = {
+    [Op.MM]: tex`${a}\,${b}`,
+    [Op.ADD]: tex`${a}+${b}`,
+    [Op.MUL]: tex`${a}\odot ${b}`,
+    [Op.TANH]: tex`\tanh(${a})`,
+    [Op.RELU]: tex`\max(0,${a})`,
+    [Op.SIGMOID]: tex`\sigma(${a})`,
+    [Op.SILU]: tex`${a}\odot\sigma(${a})`,
+    [Op.SIN]: tex`\sin(${a})`,
+    [Op.ID]: tex`\operatorname{reshape}_{${p.rows}\times ${p.cols}}(${a})`,
+    [Op.NORM]: tex`\operatorname{LN}_{10^{-5}}(${a})`,
+    [Op.SOFTMAX]: tex`\operatorname{softmax}(${a})`,
+    [Op.SCORES]: tex`${a}\,${b}^{\top}/\sqrt{${g.nodes[p.from[0]]?.cols}}`,
+    [Op.MIX]: tex`${a}\,${b}`,
+    [Op.POOL]: tex`\operatorname{mean}_{\text{tokens}}(${a})`,
+    [Op.PATCH]: tex`\operatorname{patch}_{3,\,\text{zero}}(${a})`,
+    [Op.BCE]: tex`\log(1+e^{${a}})-${b}${a}`,
+    [Op.SQUARE]: tex`(${a})^2`,
+    [Op.MEAN]: tex`\operatorname{mean}_{B}(${a})`,
+    [Op.NEG]: tex`-${a}`,
+    [Op.EXP]: tex`\exp(${a})`,
+    [Op.LOG]: tex`\log(${a})`,
+  }
   return tex`${name}=${forms[p.op]}\;\in ${shape}`
 }
 function rate(c: Config) {

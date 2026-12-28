@@ -1,0 +1,261 @@
+.extend-button {
+  color: var(--accent);
+  background: #262135;
+  border: 1px solid #483b61;
+}
+.continue-summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+}
+.continue-summary b {
+  color: var(--accent);
+}
+.track-tools {
+  flex-wrap: wrap;
+}
+.setup-trigger {
+  color: var(--accent);
+  padding: 6px 10px;
+  gap: 6px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+.setup-trigger:hover {
+  background: #262135;
+}
+.trial-setup {
+  vertical-align: middle;
+  margin-left: 6px;
+}
+.setup-tabs {
+  display: flex;
+  align-items: center;
+  padding: 9px 20px;
+  gap: 5px;
+  border-bottom: 1px solid var(--border);
+}
+.setup-tabs button:not(.icon) {
+  font-size: 12px;
+  padding: 6px 12px;
+  color: var(--muted);
+  border-radius: 6px;
+}
+.setup-tabs button.selected {
+  background: #30283f;
+  color: var(--accent);
+}
+.setup-body {
+  gap: 19px;
+}
+.setup-body section {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 15px;
+  min-width: 0;
+}
+.setup-body h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 9px;
+}
+.setup-body h3 small {
+  font-weight: 460;
+  color: var(--accent);
+}
+.setup-body p {
+  font-size: 12px;
+  max-width: 72ch;
+}
+.setup-body summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  margin: 8px 0;
+}
+.setup-body pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.65 var(--mono);
+  color: #c9c3e3;
+  background: var(--bg);
+  padding: 12px;
+  border-radius: 7px;
+}
+.equation {
+  overflow-x: auto;
+  padding: 5px 2px 8px;
+  line-height: 1.6;
+  letter-spacing: normal;
+}
+.equation .katex {
+  font-size: 1.23em;
+}
+.equation .katex-html {
+  white-space: normal;
+}
+.tensor-equation {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.tensor-equation .equation {
+  font-size: 12px;
+}
+@media (max-width: 1300px) {
+  .setup-trigger span {
+    display: none;
+  }
+  .runbar .meta {
+    display: none;
+  }
+}
+@media (max-width: 1160px) {
+  .topbar {
+    padding-inline: 12px;
+  }
+}
+@media (min-width: 851px) and (max-width: 1060px) {
+  .topbar nav svg,
+  .topbar .vr,
+  .topbar a.icon {
+    display: none;
+  }
+  .topbar nav {
+    gap: 11px;
+  }
+  .brand {
+    margin-right: 8px;
+  }
+}
+@media (max-width: 740px) {
+  .runbar {
+    flex-wrap: wrap;
+    min-height: 0;
+    padding: 11px 0;
+    gap: 7px;
+  }
+  .runbar .spacer {
+    flex: 1;
+  }
+  .setup-trigger {
+    padding-inline: 5px;
+  }
+  .runbar .status {
+    margin-right: 6px;
+  }
+  .topbar {
+    gap: 3px;
+  }
+  .tensor-equation {
+    display: block;
+  }
+}
+@media (max-width: 640px) {
+  .runbar {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .run-actions {
+    grid-column: 1/-1;
+  }
+  .run-actions .secondary {
+    flex: 1;
+  }
+  .runbar .spacer {
+    display: none;
+  }
+  .runbar .status {
+    justify-self: end;
+  }
+  .runbar .secondary {
+    width: 100%;
+    height: 30px;
+  }
+  .runbar .config-mobile {
+    width: auto;
+  }
+  .runbar .config-mobile span {
+    display: inline;
+  }
+  .topbar a.icon {
+    display: none;
+  }
+  .board .panel-top .pick {
+    padding-inline: 1px;
+  }
+  .board .panel-top {
+    gap: 4px;
+  }
+}
+@media (max-width: 370px) {
+  .topbar .brand {
+    font-size: 15px;
+  }
+  .topbar .mobile-nav {
+    gap: 3px;
+    padding-inline: 5px;
+  }
+  .setup-tabs {
+    padding-inline: 10px;
+  }
+}
+
+.dock-wrap.sidebar {
+  display: none;
+}
+@media (min-width: 1011px) {
+  .sidewrap:has(.dock-wrap) {
+    width: clamp(320px, 27vw, 520px);
+  }
+  .dock-wrap.sidebar {
+    display: flex;
+  }
+  .dock-wrap + .sidebar {
+    display: none;
+  }
+  .setup-dock {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+  }
+  .setup-dock .dialog-body {
+    padding: 0 var(--sidepad) 16px;
+  }
+  .setup-dock h3 {
+    gap: 4px 10px;
+  }
+  .setup-dock .tensor-equation {
+    display: block;
+  }
+  .setup-dock .equation {
+    font-size: 12px;
+  }
+  .shell:has(.dock-wrap) .runbar .meta {
+    display: none;
+  }
+}
+@media (max-width: 1010px) {
+  .pin-setup {
+    display: none;
+  }
+}
+
+.setup-dock .setup-body section {
+  display: block;
+  padding: 0 0 12px;
+  border-top: 0;
+}
+.setup-dock .setup-body section:first-child {
+  padding-top: 6px;
+}
+.setup-dock .setup-body {
+  gap: 15px;
+}

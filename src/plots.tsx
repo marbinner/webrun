@@ -1,8 +1,10 @@
-import { PanelControls, useTile } from './board'
 import { useId, useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { Maximize2, Minimize2, Info, ChevronDown, Check, SlidersHorizontal } from 'lucide-react'
-import { type Config, data, fmt } from './config'
+import { PanelControls, useTile } from './board'
+import { type Config } from './config'
+import { data } from './data'
 import { type Row, type View } from './engine'
+import { fmt } from './format'
 export const purple = '#b59aff',
   mint = '#4adebf',
   amber = '#ffb569',

@@ -1,6 +1,6 @@
 # Webrun
 
-[Open Webrun](https://marbinner.github.io/webrun/) · [Numerical checks and benchmarks](docs/validation.md) · [Design plan](PLAN.md)
+[Open Webrun](https://marbinner.github.io/webrun/) · [Numerical checks and benchmarks](docs/validation.md) · [Development guide](docs/development.md) · [Design plan](PLAN.md)
 
 Webrun is a neural network playground for comparing short training runs and
 inspecting the steps where they differ. Training, validation, curvature
@@ -228,8 +228,10 @@ npm run preview
 
 ## Verify and publish
 
-`npm test` runs Rust numerical tests, builds the app, checks the WASM module
-against PyTorch fixtures and exercises the production site with Playwright.
+`npm run check` checks formatting, TypeScript and Rust lint rules.
+`npm test` covers run history, sweep planning and the Rust engine. It also
+builds the app, compares WASM results with PyTorch fixtures and exercises
+the production site with Playwright.
 See [validation notes](docs/validation.md) for tolerances, a known FP32
 RMSProp phase difference and reproducible benchmarks. Set `CHROME_BIN` to a Chrome or Chromium
 executable if it is outside the detected locations. The suite compares

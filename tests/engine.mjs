@@ -8,7 +8,8 @@ const server = await createServer({
 try {
   const { base, checked, profiles, acts, roundingStudy, expand } =
     await server.ssrLoadModule('/src/config.ts')
-  const { compile, ops } = await server.ssrLoadModule('/src/graph.ts')
+  const { ops, Op } = await server.ssrLoadModule('/src/abi.ts')
+  const { compile } = await server.ssrLoadModule('/src/graph.ts')
   const { Machine } = await server.ssrLoadModule('/src/engine.ts')
   const { measurement, parseMetric, spacing, spectrum } =
     await server.ssrLoadModule('/src/observables.ts')
@@ -19,6 +20,14 @@ try {
       new WebAssembly.Instance(module).exports,
     )
   const near = (x, y, tol = 1e-10) => assert.ok(Math.abs(x - y) < tol, x + ' and ' + y)
+  const rustOps = Object.fromEntries(
+    Array.from(
+      readFileSync('engine/src/graph.rs', 'utf8').matchAll(/pub const (\w+): u32 = (\d+);/g),
+      ([, name, code]) => [name, Number(code)],
+    ),
+  )
+  assert.deepEqual(Op, rustOps)
+  assert.equal(Object.keys(ops).length, Object.keys(Op).length)
   for (const activation of acts)
     assert.equal(ops[compile({ ...base, activation }).nodes[6].op], activation)
   assert.equal(expand(base, roundingStudy).length, 40)

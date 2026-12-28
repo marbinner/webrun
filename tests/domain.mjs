@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict'
+import { createServer } from 'vite'
+
+const server = await createServer({
+  server: { middlewareMode: true, watch: null, hmr: false },
+  optimizeDeps: { noDiscovery: true },
+})
+try {
+  const load = (name) => server.ssrLoadModule('/src/' + name + '.ts')
+  const { base, study, mini, full, pilot, expand } = await load('config')
+  const { validate } = await load('graph')
+  const { compatible, denseLayout } = await load('gpu-layout')
+  const { groupTasks, profile } = await load('execution')
+  const { planSweep, estimateSweep, summarize } = await load('sweep')
+  const { makeRun, extendRun, appendProgress, restartRun, forkRun, configAt, phases } = await load('run')
+  const { csv } = await load('export')
+
+  // A resumed study should dispatch exactly the missing pilot runs first.
+  const matrix = expand(study, full)
+  const initial = planSweep(matrix, [])
+  const pilotKeys = new Set(expand(study, pilot).map((c) => JSON.stringify(c)))
+  assert.equal(initial.priorityCount, pilotKeys.size)
+  assert.equal(initial.group.length, 2304)
+  assert.ok(
+    initial.order.slice(0, initial.priorityCount).every((r) => pilotKeys.has(JSON.stringify(r.c))),
+  )
+  const completed = initial.order.slice(0, 8).map((r) => ({ ...r, done: true }))
+  completed[0].legacy = true
+  completed[1].error = 'interrupted'
+  completed[2].cancelled = true
+  const resumed = planSweep(matrix, completed)
+  assert.equal(resumed.priorityCount, pilotKeys.size - 5)
+  assert.equal(resumed.order.length, matrix.length - 5)
+  assert.deepEqual(
+    resumed.group.map((r) => r.id),
+    initial.group.map((r) => r.id),
+  )
+  assert.deepEqual(
+    resumed.order.slice(0, 3).map((r) => r.id),
+    completed.slice(0, 3).map((r) => r.id),
+  )
+  assert.equal(new Set(resumed.order.map((r) => r.id)).size, resumed.order.length)
+  assert.equal(
+    planSweep(
+      matrix.map((c) => ({ ...c, width: 64 })),
+      [],
+    ).priorityCount,
+    0,
+  )
+  assert.equal(estimateSweep(matrix).keep, false)
+  assert.equal(estimateSweep(expand(study, mini)).keep, true)
+  assert.throws(() => estimateSweep(matrix.map((c) => ({ ...c, steps: 10000 }))), /history is too large/)
+
+  const trial = (seed, precision, val, divergent = false) => ({
+    ...makeRun(seed, { ...study, seed, precision }),
+    done: true,
+    divergent,
+    rows: [{ val }],
+  })
+  const pairs = summarize(
+    [
+      trial(1, 'FP32', 1),
+      trial(1, 'BF16', 1.25),
+      trial(2, 'FP32', 0.5),
+      trial(2, 'BF16', 0.125),
+      trial(3, 'FP32', 2),
+      trial(4, 'FP32', 1),
+      trial(4, 'BF16', 0, true),
+    ],
+    'Paired Δ loss',
+    'BF16',
+  )
+  assert.equal(pairs.median, -0.0625)
+  assert.equal(pairs.n, 2)
+  assert.equal(pairs.failedPairs, 1)
+  assert.equal(pairs.incompletePairs, 1)
+
+  // The computed schedule shares only tasks that can use the same kernel layout.
+  const tasks = expand(study, { seed: [1, 2], lr: [0.1, 0.2], activation: ['Tanh', 'ReLU'] }).map(
+    (c, id) => ({ id, c }),
+  )
+  const groups = Array.from(groupTasks(tasks, true))
+  assert.deepEqual(
+    groups.map((g) => g.length),
+    [4, 4],
+  )
+  assert.ok(groups.flat().every((r) => r.c.record === 'Replay'))
+  assert.equal(tasks[0].c.record, study.record)
+  const c = { ...base, model: 'MLP', activation: 'Sigmoid', precision: 'BF16 + master', steps: 2 }
+  const g = validate(c)
+  assert.ok(compatible(c))
+  assert.ok(!compatible({ ...c, activation: 'SiLU' }))
+  const layout = denseLayout(c, g, 3, c.batch)
+  assert.equal(layout.blocks, 4)
+  assert.equal(layout.storage, 2)
+  assert.equal(g.stateBytes, g.count * 4 * layout.blocks)
+  assert.deepEqual(layout.command(0), [
+    c.batch,
+    3,
+    g.count,
+    3 + (g.layers - 1) * c.width,
+    2,
+    c.width,
+    0,
+    2,
+    0,
+    0,
+    g.layers,
+    3,
+  ])
+  assert.equal(layout.command(g.layers)[8], g.params.at(-2).offset)
+  assert.equal(layout.command(g.layers)[9], g.layers)
+
+  const row = (t) => ({ t, loss: t, grad: 0, stalled: 0, layers: [] })
+  const state = (t) => ({ t, buf: new Float32Array([t]) })
+  const progress = (times) => ({
+    type: 'progress',
+    id: 1,
+    rows: times.map(row),
+    states: times.map(state),
+    done: true,
+    path: 'WASM',
+    ms: 12,
+    profile: { ...profile(g, 1, 1, 'Test'), wall: 10 },
+    cancelled: false,
+    divergent: false,
+  })
+  const original = makeRun(1, c)
+  appendProgress(original, progress([0, 1, 2]))
+  original.rows[2].val = 0.25
+  const next = { ...c, steps: 4, lr: 0.25 }
+  const extended = extendRun(original, next)
+  const chunk = progress([2, 3, 4])
+  appendProgress(extended, chunk, original)
+  restartRun(extended, original.states.at(-1), original)
+  appendProgress(extended, chunk, original)
+  assert.equal(chunk.rows.length, 3)
+  assert.equal(original.rows.length, 3)
+  assert.equal(extended.rows[2].val, 0.25)
+  assert.equal(extended.profile.wall, 20)
+  assert.equal(extended.ms, 24)
+  assert.deepEqual(
+    extended.rows.map((r) => r.t),
+    [0, 1, 2, 3, 4],
+  )
+  assert.deepEqual(
+    extended.states.map((s) => s.t),
+    [0, 1, 2, 3, 4],
+  )
+  assert.equal(configAt(extended, 1), c)
+  assert.equal(configAt(extended, 2), next)
+  // The quoted graph expression itself spans several lines.
+  assert.equal(csv([extended]).match(/^1,/gm)?.length, 5)
+  const fork = forkRun(2, { ...next, lr: 0.4 }, extended, state(3))
+  assert.deepEqual(
+    phases(fork).map((p) => [p.start, p.stop]),
+    [
+      [0, 2],
+      [2, 3],
+      [3, 4],
+    ],
+  )
+  appendProgress(fork, { ...progress([3, 4]), id: fork.id })
+  restartRun(fork, state(3))
+  assert.deepEqual(
+    fork.rows.map((r) => r.t),
+    [0, 1, 2],
+  )
+  assert.throws(() => extendRun({ ...original, states: [state(0)] }, next), /matching final checkpoint/)
+  console.log(
+    'Sweep planning, paired metrics, batching, GPU layouts, forks and checkpoint retries passed',
+  )
+} finally {
+  await server.close()
+}

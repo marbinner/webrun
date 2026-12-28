@@ -1,6 +1,14 @@
-import type { Config } from './config'
-import type { Row } from './engine'
+import { checked, type Config } from './config'
 import type { Graph } from './graph'
+import type { Row, State } from './engine'
+
+export type TrainingOptions = {
+  sweep: boolean
+  reason: string
+  threads: number
+  start?: State
+  calibration?: Profile['calibration']
+}
 
 export type Task = { id: number; c: Config; keep?: boolean }
 export type Profile = {
@@ -56,4 +64,40 @@ export function cpuLimit(g: Graph) {
       Math.floor(memoryBudget() / (g.bytes + g.probeBytes + g.count * 16 + 4e6)),
     ),
   )
+}
+
+// Tasks in a batch share the graph layout, kernels and observation schedule.
+// Seeds, datasets, learning rates and momentum can vary between lanes.
+export function groupTasks(list: Task[], sweep: boolean) {
+  const groups = new Map<string, Task[]>()
+  for (const task of list) {
+    const c = checked(task.c)
+    const key = JSON.stringify([
+      c.backend,
+      c.model,
+      c.depth,
+      c.width,
+      c.activation,
+      c.batch,
+      c.steps,
+      c.precision,
+      c.loss,
+      c.optimizer,
+      c.probe,
+      c.probeSize,
+      c.valid,
+      c.size,
+      c.iters,
+      c.probeFormat,
+      c.gradFormat,
+      c.actFormat,
+      c.model === 'Custom' ? c.graph : null,
+      c.loss === 'Custom' ? c.objective : null,
+      c.optimizer === 'Custom' ? c.update : null,
+    ])
+    const group = groups.get(key) ?? []
+    group.push({ ...task, c: sweep ? { ...c, record: 'Replay' } : c })
+    groups.set(key, group)
+  }
+  return groups.values()
 }

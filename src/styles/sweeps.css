@@ -1,0 +1,253 @@
+.sweep-side {
+  width: clamp(255px, 22vw, 325px);
+  flex: none;
+}
+.sweep-side p {
+  font-size: 12px;
+}
+.sweep-side section {
+  gap: 14px;
+}
+.choice {
+  display: flex;
+  gap: 3px;
+  background: #101116;
+  border-radius: 7px;
+  padding: 3px;
+}
+.choice button {
+  background: none;
+  font-size: 12px;
+  border-color: transparent;
+  color: var(--muted);
+  padding: 0 6px;
+  height: 29px;
+}
+.choice button.chosen {
+  border-color: #41364d;
+}
+.summary-line {
+  font-size: 11px;
+  color: var(--muted);
+}
+.axis-input,
+.checkbox,
+.axis,
+.filters,
+.filters label,
+.heat-title,
+.result-header,
+.matrix-controls,
+.graph-head,
+.tensor-title,
+.tensor-toolbar,
+.element,
+.node-links,
+.zoom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.checkbox input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.sweep-side .icon svg {
+  height: 14px;
+}
+.progress {
+  height: 4px;
+  flex: none;
+  background: #252631;
+  margin-bottom: 18px;
+  border-radius: 5px;
+  overflow: hidden;
+}
+.progress i {
+  display: block;
+  background: var(--accent);
+  height: 100%;
+  transition: width 0.2s;
+}
+.sweep-results {
+  padding: 19px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+}
+.matrix-controls,
+.filters,
+.result-header,
+.node-links {
+  flex-wrap: wrap;
+}
+.axis,
+.filters label {
+  font-size: 11px;
+  color: var(--muted);
+}
+.axis select {
+  height: 30px;
+  width: auto;
+  max-width: 146px;
+  font-size: 12px;
+}
+.filters {
+  margin: 12px 0;
+  gap: 8px 16px;
+}
+.filters .pick {
+  border: 1px solid var(--line);
+  font-size: 11px;
+}
+.heat-section {
+  padding: 18px 0;
+  border-top: 1px solid var(--border);
+}
+.heat-title {
+  margin-bottom: 11px;
+  font-size: 12px;
+  color: var(--muted);
+  gap: 7px;
+}
+.heat-title b {
+  color: var(--ink);
+  font-size: 13px;
+}
+.heat-scale {
+  width: 86px;
+  height: 7px;
+  background: linear-gradient(to right, #363052, #a085ef);
+  border-radius: 20px;
+}
+.heat-scroll,
+.table-wrap,
+.terms {
+  overflow: auto;
+}
+.heatmap {
+  display: grid;
+  align-items: stretch;
+  gap: 4px;
+  font: 12px var(--mono);
+}
+.heatmap > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 9px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.heatmap button {
+  border: 1px solid transparent;
+  background: #23242e;
+  color: #e3e2eb;
+  font: 12px var(--mono);
+  height: 42px;
+  border-radius: 5px;
+  position: relative;
+}
+.heatmap button:hover {
+  border-color: #c4bded;
+}
+.heatmap button.chosen {
+  box-shadow: inset 0 0 0 2px white;
+}
+.heatmap button i {
+  display: block;
+  background: salmon;
+  width: 6px;
+  height: 6px;
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  border-radius: 50%;
+}
+.result-header {
+  padding: 15px 0;
+  border-top: 1px solid var(--border);
+}
+.table-wrap {
+  margin-top: 8px;
+}
+table {
+  font: 11px var(--mono);
+  border-collapse: collapse;
+  width: 100%;
+  text-align: right;
+}
+th,
+td {
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+  padding: 10px;
+}
+th {
+  color: var(--muted);
+  font: 500 11px var(--sans);
+  background: #1e1f27;
+}
+tr:hover td {
+  background: #ffffff04;
+}
+td .link {
+  color: var(--accent);
+}
+
+@media (max-width: 1010px) {
+  .config-mobile {
+    background: var(--input);
+    padding: 4px 8px;
+    width: auto;
+    color: var(--accent);
+  }
+  .sweep-side {
+    width: 248px;
+  }
+  .sweep-side section {
+    padding-inline: 12px;
+  }
+  .sweep-results {
+    padding: 12px;
+  }
+}
+
+@media (max-width: 740px) {
+  .shell:has(.sweep-side) {
+    display: block;
+  }
+  .sweep-side {
+    width: auto;
+    height: auto;
+  }
+  .sweep-side .config-scroll {
+    overflow: visible;
+  }
+  .sweep-side .sidebar-foot {
+    border-bottom: 1px solid var(--border);
+  }
+  .sweeps .page-head {
+    padding-top: 18px;
+  }
+  .matrix-controls .spacer {
+    display: none;
+  }
+  .axis {
+    margin-bottom: 5px;
+  }
+  .sweeps,
+  .sweep-results {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .runs button {
+    padding: 12px;
+  }
+}
+
+.continue {
+  color: var(--accent);
+  padding: 8px;
+  font-size: 12px;
+}

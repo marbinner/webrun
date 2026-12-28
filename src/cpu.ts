@@ -1,16 +1,10 @@
+import type { Runtime } from './protocol'
 import { machine, interval, type State, type Row } from './engine'
-import { profile, valid, type Profile, type Task } from './execution'
-type Send = (message: unknown, transfer: Transferable[]) => void
+import { profile, valid, type TrainingOptions, type Task } from './execution'
 export async function cpu(
   { id, c, keep }: Task,
-  sweep: boolean,
-  send: Send,
-  yieldUI: () => Promise<void>,
-  reason: string,
-  threads: number,
-  start?: State,
-  calibration?: Profile['calibration'],
-  stopping = () => false,
+  { sweep, reason, threads, start, calibration }: TrainingOptions,
+  { send, yieldUI, stopping }: Runtime,
 ) {
   const now = performance.now()
   const eng = await machine(c)

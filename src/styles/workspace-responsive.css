@@ -1,0 +1,295 @@
+@media (max-height: 895px) {
+  :root {
+    --gap: 13px;
+    --top: 56px;
+  }
+  .sidebar section {
+    gap: 10px;
+    padding-block: 13px;
+  }
+  .config-title {
+    min-height: 53px;
+  }
+  .datasets button {
+    height: 65px;
+  }
+  .datasets svg {
+    height: 39px;
+  }
+  .runbar,
+  .timeline {
+    min-height: 60px;
+  }
+  .sidebar-foot {
+    padding-block: 12px;
+  }
+  .readings {
+    margin-bottom: 12px;
+  }
+  .panel {
+    padding: 14px 16px;
+  }
+  .panel-top {
+    margin-bottom: 9px;
+  }
+  .fieldkey {
+    margin-top: 9px;
+  }
+  .fieldbox {
+    gap: 4px;
+  }
+}
+@media (max-height: 800px) {
+  .sidebar section {
+    gap: 8px;
+    padding-block: 11px;
+  }
+  .config-title {
+    min-height: 48px;
+  }
+  .sidebar .fieldbox :is(input, select) {
+    height: 31px;
+  }
+  .datasets button {
+    height: 60px;
+  }
+  .sidebar-foot {
+    padding-block: 9px;
+  }
+  .advanced {
+    padding: 1px 0;
+  }
+  .primary-group .primary {
+    height: 37px;
+  }
+}
+@media (max-width: 1160px) {
+  .runbar .meta {
+    display: none;
+  }
+  .topbar nav {
+    gap: 16px;
+  }
+  .brand {
+    margin-right: 20px;
+  }
+  .panel {
+    padding: 12px;
+  }
+  .panel-top {
+    gap: 5px;
+  }
+  .readings {
+    gap: 5px 10px;
+  }
+  .fieldkey {
+    gap: 6px;
+    font-size: 10px;
+  }
+  .readings strong {
+    font-size: 13px;
+  }
+}
+@media (max-width: 1010px) {
+  .sidewrap {
+    display: none;
+  }
+  .sidewrap.opened {
+    display: block;
+    position: fixed;
+    inset: var(--top) auto 0 0;
+    z-index: 32;
+    width: min(310px, 85vw);
+  }
+  .scrim {
+    display: block;
+    position: fixed;
+    inset: var(--top) 0 0;
+    z-index: 31;
+  }
+  .config-mobile {
+    display: flex;
+  }
+  .topbar nav {
+    gap: 14px;
+  }
+  .topbar {
+    padding: 0 14px;
+  }
+  .brand {
+    margin-right: 10px;
+  }
+  .runbar .meta {
+    display: flex;
+  }
+  .topbar > .icon:last-child {
+    display: none;
+  }
+  .topbar .vr {
+    margin: 0 3px;
+  }
+}
+@media (max-width: 850px) {
+  .topbar nav {
+    display: none;
+  }
+  .mobile-nav {
+    display: flex;
+    width: auto;
+    padding: 0 8px;
+    font-size: 12px;
+    color: #dedfe6;
+  }
+  .topbar nav.open {
+    display: flex;
+    position: absolute;
+    top: var(--top);
+    height: auto;
+    left: 10px;
+    z-index: 40;
+    background: #24252e;
+    flex-direction: column;
+    padding: 10px;
+    gap: 3px;
+    border-radius: 8px;
+    box-shadow: 0 12px 20px #0006;
+  }
+  .topbar nav.open button {
+    padding: 10px 15px;
+    justify-content: flex-start;
+  }
+  .runbar .meta {
+    display: none;
+  }
+}
+@media (max-width: 740px) {
+  :root {
+    --pad: 12px;
+    --gap: 12px;
+    --top: 53px;
+  }
+  .shell {
+    height: auto;
+    min-height: calc(100dvh - var(--top));
+  }
+  .panel:not(.enlarged) {
+    height: 285px;
+    padding: 15px;
+  }
+  .dashboard .board-tile:first-child .panel:not(.enlarged) {
+    height: 310px;
+  }
+  .timeline {
+    position: sticky;
+    bottom: 0;
+    background: var(--bg);
+    min-height: 58px;
+    border-top: 1px solid var(--border);
+    z-index: 5;
+    gap: 2px;
+  }
+  .timeline .icon:first-child,
+  .timeline .icon:nth-child(5) {
+    display: none;
+  }
+  .timeline input {
+    margin: 0 7px;
+  }
+  .step-label {
+    margin: 0 5px;
+    font-size: 11px;
+  }
+  .topbar {
+    gap: 3px;
+    position: sticky;
+    top: 0;
+    z-index: 30;
+  }
+  .brand {
+    font-size: 17px;
+    gap: 6px;
+    margin-right: 3px;
+  }
+  .brand img {
+    width: 25px;
+  }
+  .device,
+  .topbar .vr {
+    display: none;
+  }
+  .fieldkey {
+    font-size: 11px;
+    gap: 8px;
+  }
+  .runbar {
+    gap: 6px;
+    min-height: 58px;
+  }
+  .run-title {
+    font-size: 15px;
+    gap: 2px;
+  }
+  .runbar .secondary {
+    padding: 0 8px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .status {
+    padding: 4px 6px;
+    font-size: 10px;
+  }
+  .runbar svg {
+    width: 14px;
+  }
+  .formgrid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .runs button {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .runs button > svg {
+    display: none;
+  }
+  .page-head {
+    flex-wrap: wrap;
+    min-height: auto;
+    padding: 16px 0;
+  }
+  .workspace {
+    overflow: visible;
+  }
+  .page {
+    overflow: visible;
+  }
+  .hint [role='tooltip'] {
+    left: -115px;
+  }
+  .enlarged {
+    inset: 12% 3%;
+  }
+}
+@media (max-width: 400px) {
+  .runbar .secondary svg,
+  .topbar > .icon:nth-last-child(2) {
+    display: none;
+  }
+  .fieldkey {
+    font-size: 10px;
+  }
+  .panel-top .hint {
+    display: none;
+  }
+  .status {
+    gap: 3px;
+  }
+  .config-mobile {
+    width: 20px;
+  }
+  .readings {
+    font-size: 11px;
+  }
+  .runbar .secondary {
+    padding: 0 6px;
+  }
+}

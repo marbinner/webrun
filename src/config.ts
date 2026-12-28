@@ -1,8 +1,24 @@
+import { activationOps, optimizerCodes, storageCodes } from './abi'
+
+// Memory limits use decimal bytes, matching the units in the settings and sweep editors.
+export const limits = {
+  graph: 1250e6,
+  fullHistory: 256e6,
+  autoHistory: 32e6,
+  checkpoints: 64e6,
+  sweepCheckpoints: 64e6,
+  recentHistory: 450e6,
+  recentRuns: 40,
+  gpuProbe: 110e6,
+  sweepValues: 25e6,
+} as const
+
 export const datasets = ['Moons', 'Circles', 'Spirals', 'XOR', 'Teacher']
 export const models = ['MLP', 'Residual', 'Linear', 'Deep linear', 'CNN', 'Transformer', 'Custom']
-export const acts = ['Tanh', 'ReLU', 'SiLU', 'Sigmoid', 'Sin', 'Identity']
-export const optims = ['SGD', 'AdamW', 'RMSProp', 'AdaGrad', 'Custom']
-export const formats = ['FP32', 'BF16', 'FP16', 'FP8 E4M3', 'FP8 E5M2', 'INT8', 'FP64']
+export const acts = Object.keys(activationOps)
+export const optims = Object.keys(optimizerCodes)
+const narrowFormats = Object.keys(storageCodes)
+export const formats = [...narrowFormats, 'FP64']
 // Storage and update policy form one sweep axis, avoiding invalid combinations.
 export const profiles = [
   ...formats,
@@ -14,7 +30,13 @@ export const profiles = [
 ]
 export const master = (p: string) => p.endsWith(' + master')
 export const storedAs = (p: string) => p.replace(/( \+ master| stochastic)$/, '')
-export const storageFormat = (p: string) => Math.max(0, formats.slice(0, -1).indexOf(storedAs(p)))
+export function storageFormat(profile: string) {
+  const format = storedAs(profile)
+  // FP64 selects a separate WASM engine and does not round after each operation.
+  if (format === 'FP64') return storageCodes.FP32
+  if (!Object.hasOwn(storageCodes, format)) throw Error('Unknown storage format ' + format)
+  return storageCodes[format as keyof typeof storageCodes]
+}
 export function precisionInfo(p: string) {
   if (p === 'FP64') return 'FP64 arithmetic and storage in WASM.'
   if (p === 'FP32') return 'FP32 arithmetic, optimizer state and parameters.'
@@ -56,8 +78,8 @@ export const registry = {
   iters: { title: 'Lanczos iterations', min: 2, max: 24, int: true },
   probeSize: { title: 'Probe samples', min: 0, max: 4096, int: true },
   valid: { title: 'Validate every', min: 1, max: 10000, int: true },
-  actFormat: { title: 'Activation storage', options: formats.slice(0, -1) },
-  gradFormat: { title: 'Adjoint storage', options: formats.slice(0, -1) },
+  actFormat: { title: 'Activation storage', options: narrowFormats },
+  gradFormat: { title: 'Adjoint storage', options: narrowFormats },
   probeFormat: { title: 'Probe arithmetic', options: ['Same', 'FP32', 'FP64'] },
 }
 export type Field = keyof typeof registry
@@ -132,82 +154,6 @@ export function lrAt(c: Config, t: number) {
     (c.schedule === 'Cosine' ? (1 + Math.cos(Math.PI * p)) / 2 : c.schedule === 'Linear' ? 1 - p : 1)
   )
 }
-export function rng(seed: number) {
-  let a = seed | 0
-  return () => {
-    a = (a + 0x6d2b79f5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-export type Point = [number, number, number]
-export function data(c: Config, valid = false): Point[] {
-  const u = rng(c.dataSeed + (valid ? 79219 : 0)),
-    gauss = () => Math.sqrt(-2 * Math.log(1 - u())) * Math.cos(2 * Math.PI * u())
-  const result: Point[] = []
-  for (let i = 0; i < c.size; i++) {
-    let l = i % 2,
-      s = l ? 1 : -1,
-      x = 0,
-      y = 0,
-      t = u(),
-      a = t * Math.PI
-    if (c.dataset === 'Moons') {
-      x = (Math.cos(a) - 0.5) * s
-      y = (Math.sin(a) - 0.25) * s * 1.35
-    }
-    if (c.dataset === 'Circles') {
-      const r = l ? 1.36 : 0.65
-      x = Math.cos(a * 2) * r
-      y = Math.sin(a * 2) * r
-    }
-    if (c.dataset === 'Spirals') {
-      a = t * 1.45 * Math.PI + l * Math.PI
-      x = Math.cos(a) * (0.12 + 1.5 * t)
-      y = Math.sin(a) * (0.12 + 1.5 * t)
-    }
-    if (c.dataset === 'XOR' || c.dataset === 'Teacher') {
-      x = 3.2 * t - 1.6
-      y = 3.2 * u() - 1.6
-      const score =
-        c.dataset === 'XOR'
-          ? x * y
-          : Math.tanh(3 * x - 2 * y) + Math.tanh(-4 * x - y + 1.1) + Math.tanh(4 * y - 0.7)
-      l = Number(score > 0)
-    }
-    result.push([x + gauss() * c.noise, y + gauss() * c.noise, l])
-  }
-  return result
-}
-// Each machine reuses a shuffled permutation for every minibatch in its epoch.
-// Rebuild it from the seed when scrubbing across epoch boundaries.
-const shuffles = new WeakMap<Config, { epoch: number; order: number[] }>()
-export function batchIDs(c: Config, step: number) {
-  // Seed streams depend only on epoch and run, never on scheduling or probes.
-  const first = c.batch * step,
-    ids: number[] = []
-  let epoch = Math.floor(first / c.size),
-    offset = first % c.size
-  while (ids.length < c.batch) {
-    let cached = shuffles.get(c)
-    if (!cached || cached.epoch !== epoch) {
-      const order = Array.from({ length: c.size }, (_, i) => i)
-      const rand = rng(c.seed + 1337 + Math.imul(epoch, 0x9e3779b9))
-      if (c.batch !== c.size)
-        for (let i = c.size - 1; i > 0; i--) {
-          const j = Math.floor(rand() * (i + 1))
-          ;[order[i], order[j]] = [order[j], order[i]]
-        }
-      cached = { epoch, order }
-      shuffles.set(c, cached)
-    }
-    ids.push(...cached.order.slice(offset, offset + c.batch - ids.length))
-    offset = 0
-    epoch++
-  }
-  return ids
-}
 export type Axes = Partial<Record<Field, (string | number)[]>>
 export const mini: Axes = { width: [8, 16, 32], lr: [0.01, 0.05, 0.2, 0.5], seed: [1, 2] }
 export const pilot: Axes = {
@@ -256,15 +202,3 @@ export function expand(c: Config, axes: Axes) {
   }
   return queue.map(checked)
 }
-export const fmt = (x: number | undefined, digits = 4) =>
-  x == null || !Number.isFinite(x)
-    ? '—'
-    : x !== 0 && (Math.abs(x) < 10 ** -digits || Math.abs(x) >= 1e5)
-      ? x.toExponential(2)
-      : (+x.toFixed(digits)).toString()
-export const compact = (x: number) =>
-  Math.abs(x) >= 1000000
-    ? fmt(x / 1e6, 2) + 'M'
-    : Math.abs(x) >= 10000
-      ? fmt(x / 1000, 1) + 'k'
-      : x.toLocaleString('en-US')

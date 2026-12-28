@@ -1,0 +1,134 @@
+/* The grid packs the space under folded panels. Only the chart area scrolls. */
+.board {
+  display: grid;
+  grid-auto-rows: 1px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  column-gap: var(--gap);
+  row-gap: 0;
+  min-height: 0;
+}
+.dashboard.board {
+  overflow: auto;
+  flex: 1;
+  padding-right: 4px;
+}
+.board-tile {
+  min-width: 0;
+  align-self: start;
+  padding-bottom: var(--gap);
+}
+.dashboard .panel:not(.enlarged) {
+  height: clamp(248px, calc(50dvh - 142px), 575px);
+}
+.board .board-tile.collapsed .panel:not(.enlarged) {
+  height: auto;
+  padding-block: 10px;
+}
+.collapsed .panel-top {
+  margin: 0;
+}
+.collapsed .panel > :not(.panel-top),
+.collapsed .metric-item small {
+  display: none;
+}
+.board .panel h3 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.board .panel-top {
+  gap: 6px;
+}
+.panel-top .grip,
+.panel-top .fold {
+  width: 19px;
+  margin-left: -5px;
+  touch-action: manipulation;
+}
+.panel-top .grip {
+  touch-action: none;
+  cursor: grab;
+  color: var(--soft);
+}
+.panel-top .grip:active {
+  cursor: grabbing;
+}
+.panel-top .grip svg {
+  width: 16px;
+}
+.panel-top .fold {
+  margin-right: 0;
+  margin-left: -1px;
+}
+.drop-here .panel {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: #22202f;
+}
+.board-tools {
+  grid-column: 1/-1;
+  grid-row-end: span 36;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.drag-badge {
+  display: none;
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 90;
+  pointer-events: none;
+  color: #221438;
+  background: var(--accent);
+  border-radius: 7px;
+  padding: 8px 14px;
+  box-shadow: 0 6px 24px #0007;
+}
+.drag-badge.visible {
+  display: block;
+}
+
+.metric-item .panel:not(.enlarged) {
+  height: clamp(220px, calc(50dvh - 171px), 410px);
+}
+
+@media (max-width: 1120px) {
+  .metric-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 1160px) {
+  .board .panel-top {
+    gap: 4px;
+  }
+  .board .panel-top h3 {
+    font-size: 13px;
+  }
+}
+@media (max-width: 740px) {
+  .metric-item .panel:not(.enlarged) {
+    height: 275px;
+  }
+  .board {
+    display: flex;
+    flex-direction: column;
+  }
+  .board-tile {
+    align-self: stretch;
+  }
+  .dashboard.board {
+    padding-right: 0;
+    overflow: visible;
+  }
+  .board-tools {
+    margin: 2px 0 15px;
+  }
+  .board-tools span {
+    display: none;
+  }
+}

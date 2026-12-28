@@ -3,11 +3,11 @@ import {
   useContext,
   useLayoutEffect,
   useRef,
-  useState,
   type ReactNode,
   type PointerEvent,
 } from 'react'
 import { ChevronDown, ChevronRight, GripVertical } from 'lucide-react'
+import { usePreference } from './preferences'
 
 type Layout = { order: string[]; closed: string[] }
 type Item = { id: string; content: ReactNode }
@@ -55,22 +55,13 @@ export function PanelControls({ title }: { title: string }) {
 const empty: Layout = { order: [], closed: [] }
 export function Board({ items, name }: { items: Item[]; name: string }) {
   const key = 'webrun-layout-' + name
-  const [layout, save] = useState<Layout>(() => {
-    try {
-      const value = JSON.parse(localStorage.getItem(key) ?? 'null')
-      if (Array.isArray(value?.order) && Array.isArray(value?.closed)) return value
-    } catch {}
-    return empty
+  const [layout, update] = usePreference<Layout>(key, empty, (raw) => {
+    const value = JSON.parse(raw)
+    return Array.isArray(value?.order) && Array.isArray(value?.closed) ? value : empty
   })
   const ids = items.map((i) => i.id)
   const order = Array.from(new Set([...layout.order.filter((i) => ids.includes(i)), ...ids]))
   const closed = layout.closed.filter((i) => ids.includes(i))
-  function update(l: Layout) {
-    save(l)
-    try {
-      localStorage.setItem(key, JSON.stringify(l))
-    } catch {}
-  }
   const board = useRef<HTMLDivElement>(null)
   const badge = useRef<HTMLDivElement>(null)
   const drag = useRef<{ source: number; target: number; x: number; y: number; id: number } | undefined>(
