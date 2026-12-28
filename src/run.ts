@@ -1,10 +1,13 @@
-import { type Config, type Field, registry } from './config'
+import type { Profile } from './execution'
+import { type Config, type Field, registry, lrAt } from './config'
 import type { State, Row } from './engine'
 export type Run = {
   id: number
   c: Config
   rows: Row[]
   states: State[]
+  legacy?: boolean
+  profile?: Profile
   path: string
   ms: number
   done: boolean
@@ -13,7 +16,7 @@ export type Run = {
   parent?: number
   fork?: number
   cancelled?: boolean
-  ancestry?: { stop: number; c: Config }[]
+  ancestry?: { stop: number; c: Config; path?: string }[]
 }
 export const runName = (id: number) => 'Run ' + String(id).padStart(2, '0')
 export function makeRun(id: number, c: Config): Run {
@@ -22,15 +25,17 @@ export function makeRun(id: number, c: Config): Run {
 export const status = (r: Run) =>
   r.error
     ? 'Error'
-    : r.divergent
-      ? 'Diverged'
-      : r.cancelled
-        ? 'Stopped'
-        : r.done
-          ? 'Completed'
-          : r.rows.length
-            ? 'Running'
-            : 'Queued'
+    : r.legacy
+      ? 'Previous version'
+      : r.divergent
+        ? 'Diverged'
+        : r.cancelled
+          ? 'Stopped'
+          : r.done
+            ? 'Completed'
+            : r.rows.length
+              ? 'Running'
+              : 'Queued'
 export const elapsed = (ms: number) =>
   ms < 1000
     ? Math.round(ms) + ' ms'
@@ -50,14 +55,39 @@ export function csv(runs: Run[]) {
     'residual',
     'iters',
     'stalled',
+    'probePath',
   ] as const
   const quote = (s: unknown) =>
     typeof s === 'string' ? '"' + s.replaceAll('"', '""') + '"' : String(s ?? '')
-  const lines = [['run', 'status', 'backend', ...keys, ...columns, 'layer_norms'].join(',')]
+  const lines = [
+    ['run', 'status', 'backend', ...keys, ...columns, 'layer_norms', 'learning_rate'].join(','),
+  ]
   for (const r of runs) {
-    const start = [r.id, status(r), r.path, ...keys.map((k) => r.c[k])].map(quote).join(',')
-    for (const m of r.rows)
-      lines.push(start + ',' + [...columns.map((k) => m[k]), m.layers.join(' ')].join(','))
+    let start = '',
+      previous: Config | undefined
+    for (const m of r.rows) {
+      const c = configAt(r, m.t)
+      if (c !== previous) {
+        start = [
+          r.id,
+          status(r),
+          r.ancestry?.find((a) => m.t < a.stop)?.path ?? r.path,
+          ...keys.map((k) => c[k]),
+        ]
+          .map(quote)
+          .join(',')
+        previous = c
+      }
+      lines.push(
+        start +
+          ',' +
+          [
+            ...columns.map((k) => m[k]),
+            m.layers.join(' '),
+            m.t < (r.cancelled ? r.rows.at(-1)!.t : r.c.steps) ? lrAt(c, m.t) : '',
+          ].join(','),
+      )
+    }
   }
   return lines.join('\n')
 }
@@ -83,6 +113,9 @@ export function summaryCSV(runs: Run[]) {
     'hessian_lambda_max',
     'lanczos_residual',
     'weight_norm',
+    'probe_backend',
+    'lanes',
+    'workers',
   ]
   return [
     labels.join(','),
@@ -103,8 +136,51 @@ export function summaryCSV(runs: Run[]) {
         t?.lambda,
         t?.residual,
         t?.weight,
+        t?.probePath,
+        r.profile?.lanes,
+        r.profile?.threads,
       ].join(',')
     }),
   ].join('\n')
 }
 export const worker = () => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })
+
+// Configurations are immutable. A phase owns the update interval [start, stop).
+// The state at a boundary is shared, but the next update uses the new policy.
+export function phases(r: Run) {
+  let start = 0
+  return [
+    ...(r.ancestry ?? []),
+    { stop: r.cancelled ? (r.rows.at(-1)?.t ?? 0) : r.c.steps, c: r.c, path: r.path },
+  ].map((a) => {
+    const phase = { ...a, start }
+    start = a.stop
+    return phase
+  })
+}
+export function configAt(r: Run, t: number) {
+  return r.ancestry?.find((a) => t < a.stop)?.c ?? r.c
+}
+export function extendRun(r: Run, c: Config): Run {
+  const stop = r.states.at(-1)?.t
+  if (stop === undefined || stop !== r.rows.at(-1)?.t || c.steps <= stop)
+    throw Error('A matching final checkpoint is required.')
+  return {
+    ...r,
+    c,
+    done: false,
+    cancelled: false,
+    error: undefined,
+    ancestry: [...(r.ancestry ?? []), { stop, c: r.c, path: r.path }],
+    rows: r.rows.slice(),
+    states: r.states.slice(),
+  }
+}
+export function combineProfile(before: Profile | undefined, current: Profile) {
+  if (!before) return current
+  const next = { ...current }
+  for (const k of ['setup', 'record', 'wall', 'train', 'probe', 'validate'] as const)
+    next[k] += before[k]
+  next.reason = 'Continued from checkpoint'
+  return next
+}

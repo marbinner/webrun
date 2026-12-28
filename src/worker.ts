@@ -1,4 +1,7 @@
-import { type Config, checked } from './config'
+import { cpu } from './cpu'
+import { valid, profile, memoryBudget, cpuLimit, type Task, type Profile } from './execution'
+import { createProbe, probeMemory } from './curvature'
+import { checked } from './config'
 import { machine, interval, type Row, type State, type Machine } from './engine'
 import { compile } from './graph'
 import { compatible, device, GpuBatch, laneLimit, type GPUContext } from './gpu'
@@ -6,6 +9,7 @@ import { compatible, device, GpuBatch, laneLimit, type GPUContext } from './gpu'
 const send = (message: unknown, transfer: Transferable[] = []) => self.postMessage(message, { transfer })
 const wait = (ms = 0) => new Promise<void>((r) => setTimeout(r, ms))
 let paused = false,
+  stopping = false,
   context: GPUContext | undefined,
   noGPU = false,
   token = 0
@@ -13,58 +17,66 @@ async function yieldUI() {
   await wait()
   while (paused) await wait(35)
 }
-interface Task {
-  id: number
-  c: Config
-}
-function valid(row: Row) {
-  return (
-    Number.isFinite(row.loss) &&
-    Number.isFinite(row.grad) &&
-    Number.isFinite(row.val ?? 0) &&
-    Number.isFinite(row.weight ?? 0)
-  )
-}
-async function cpu({ id, c }: Task, sweep: boolean, start?: State) {
-  const eng = await machine(c)
-  if (start) eng.load(start)
-  const stride = interval(c, eng.graph),
-    t0 = start?.t ?? 0
-  const now = performance.now()
-  let last = now,
-    rows: Row[] = [],
-    states: State[] = [],
-    stalled = 0
-  const path = c.precision === 'FP64' ? 'WASM · FP64' : 'WASM'
-  for (let t = t0; t <= c.steps; t++) {
-    if (!sweep && (t === t0 || t === c.steps || t % stride === 0)) states.push(eng.state(t))
-    const row = eng.row(t, stalled)
-    if (valid(row)) await eng.extra(row)
-    rows.push(row)
-    const divergent = !valid(row),
-      done = divergent || t === c.steps
-    if (!done) stalled = eng.update(t)
-    if (done || performance.now() - last > 50 || (!sweep && t === t0)) {
-      if (done || !sweep) {
-        send(
-          { type: 'progress', id, rows, states, path, done, divergent, ms: performance.now() - now },
-          states.map((s) => s.buf.buffer as ArrayBuffer),
-        )
-        rows = []
-        states = []
-      }
-      await yieldUI()
-      last = performance.now()
+const children = new Set<Worker>()
+async function pool(
+  tasks: Task[],
+  threads: number,
+  reason: string,
+  calibration?: Profile['calibration'],
+) {
+  const active = new Set<number>()
+  async function lane() {
+    let child: Worker
+    try {
+      child = new Worker(new URL('./lane.ts', import.meta.url), { type: 'module' })
+    } catch {
+      return
     }
-    if (done) break
+    children.add(child)
+    try {
+      while (tasks.length) {
+        if (paused) await yieldUI()
+        const task = tasks.shift()
+        if (!task) return
+        active.add(task.id)
+        send({ type: 'active', ids: [...active] })
+        const completed = await new Promise<boolean>((done) => {
+          child.onmessage = ({ data }) => {
+            if (data.type === 'ready') done(true)
+            else send(data)
+          }
+          child.onerror = (e) => {
+            e.preventDefault()
+            done(false)
+          }
+          child.postMessage({ task, threads, reason, calibration })
+        })
+        active.delete(task.id)
+        if (!completed) {
+          tasks.unshift(task)
+          return
+        }
+      }
+    } finally {
+      child.terminate()
+      children.delete(child)
+    }
   }
+  await Promise.all(Array.from({ length: threads }, lane))
 }
-async function gpu(tasks: Task[], sweep: boolean, start?: State) {
+async function gpu(
+  tasks: Task[],
+  sweep: boolean,
+  reason: string,
+  start?: State,
+  calibration?: Profile['calibration'],
+) {
   const c = tasks[0].c,
     begin = performance.now(),
     path = 'WebGPU'
   const machines = await Promise.all(tasks.map((r) => machine(r.c)))
-  const states = machines.map((m) => start ?? m.state(0))
+  const stats = profile(machines[0].graph, tasks.length, 1, reason, calibration)
+  const states = machines.map((m) => (start ? { t: start.t, buf: start.buf.slice() } : m.state(0)))
   const engine = new GpuBatch(
     context!,
     tasks.map((t) => t.c),
@@ -73,19 +85,48 @@ async function gpu(tasks: Task[], sweep: boolean, start?: State) {
   )
   let t = states[0].t
   const stride = c.record === 'Full' ? 1 : Math.max(8, interval(c, machines[0].graph))
+  const initial = states.slice()
   const history: Row[][] = tasks.map(() => []),
     failed = new Set<number>(),
     stalled = tasks.map(() => 0)
   const pending = tasks.map(() => ({}) as Row)
+  let probe: Awaited<ReturnType<typeof createProbe>> | undefined
   try {
+    if (
+      probeMemory(c, machines[0].graph) > 0 &&
+      probeMemory(c, machines[0].graph) * tasks.length <= 110e6
+    ) {
+      probe = await createProbe(
+        context!,
+        tasks.map((t) => t.c),
+        machines[0].graph,
+        engine.state,
+      )
+    }
+    stats.setup = performance.now() - begin
     while (t <= c.steps) {
-      const checkpoint = t === c.steps || t % stride === 0 || t === (start?.t ?? 0)
+      const cancelled = stopping && !sweep && t < c.steps
+      const final = cancelled || t === c.steps
+      if (cancelled && states[0].t !== t) states[0] = await engine.snapshot(t)
+      const checkpoint = final || t % stride === 0 || t === (start?.t ?? 0)
+      const wantProbe = c.probe && (final || t % c.probe === 0)
+      let phase = performance.now()
+      const curvature = probe && wantProbe ? await probe.run(machines[0]) : undefined
+      if (curvature) {
+        stats.probePath = 'WebGPU'
+        stats.probe += performance.now() - phase
+      }
       for (const [i, m] of machines.entries()) {
         if (failed.has(i)) continue
-        if (t === c.steps || t % c.valid === 0 || (c.probe && t % c.probe === 0)) {
-          m.load(states[i])
-          const row = t === c.steps ? m.row(t, stalled[i]) : ({ t } as Row)
-          await m.extra(row)
+        if (final || t % c.valid === 0 || (c.probe && t % c.probe === 0)) {
+          phase = performance.now()
+          if (final || t % c.valid === 0 || !probe) m.load(states[i])
+          stats.record += performance.now() - phase
+          phase = performance.now()
+          const row = final ? m.row(t, stalled[i]) : ({ t } as Row)
+          stats.train += performance.now() - phase
+          await m.extra(row, !!probe, stats, final)
+          if (curvature) Object.assign(row, curvature[i])
           pending[i] = row
         }
       }
@@ -100,7 +141,19 @@ async function gpu(tasks: Task[], sweep: boolean, start?: State) {
           end = j
           break
         }
-      const result = t < c.steps ? await engine.advance(t, end - t, !!needs(end)) : null
+      phase = performance.now()
+      const result = !final
+        ? await engine.advance(
+            t,
+            end - t,
+            end === c.steps ||
+              end % c.valid === 0 ||
+              (!probe && !!c.probe && end % c.probe === 0) ||
+              (!sweep && end % stride === 0),
+          )
+        : null
+      stats.train += performance.now() - phase
+      stats.wall = performance.now() - begin
       for (const [i, task] of tasks.entries()) {
         if (failed.has(i)) continue
         const rows = result ? result[i].rows : [pending[i]]
@@ -117,18 +170,26 @@ async function gpu(tasks: Task[], sweep: boolean, start?: State) {
           rows.splice(bad + 1)
           failed.add(i)
         }
-        const done = t === c.steps || bad !== -1
-        const record = !sweep && checkpoint ? [states[i]] : []
+        const done = final || bad !== -1
+        const record = sweep
+          ? task.keep && done && bad === -1
+            ? [initial[i], states[i]]
+            : []
+          : checkpoint
+            ? [states[i]]
+            : []
         history[i].push(...rows)
         if (done || !sweep) {
           send(
             {
               type: 'progress',
+              profile: stats,
               id: task.id,
               rows: history[i],
               states: record,
               path,
               done,
+              cancelled,
               divergent: bad !== -1,
               ms: performance.now() - begin,
               lanes: tasks.length,
@@ -139,11 +200,12 @@ async function gpu(tasks: Task[], sweep: boolean, start?: State) {
         }
         if (result?.[i].state) states[i] = result[i].state!
       }
-      if (t === c.steps || failed.size === tasks.length) break
+      if (final || failed.size === tasks.length) break
       t = end
       await yieldUI()
     }
   } finally {
+    probe?.destroy()
     engine.destroy()
   }
 }
@@ -164,6 +226,7 @@ async function execute(list: Task[], sweep: boolean, start?: State, last = true)
       c.loss,
       c.optimizer,
       c.probe,
+      c.probeSize,
       c.valid,
       c.size,
       c.iters,
@@ -178,13 +241,17 @@ async function execute(list: Task[], sweep: boolean, start?: State, last = true)
     const c = tasks[0].c
     try {
       const g = compile(c),
-        max = Math.min(laneLimit(c, g), Math.max(1, Math.floor(200e6 / (g.bytes + g.probeBytes))))
+        max = Math.min(
+          laneLimit(c, g),
+          Math.max(1, Math.floor(110e6 / Math.max(1, probeMemory(c, g)))),
+          Math.max(1, Math.floor(memoryBudget() / (g.bytes + g.probeBytes + 1e6))),
+        )
       const possible = compatible(c) && max > 0
       if (c.backend === 'WebGPU' && !possible)
         throw Error(
           'WebGPU supports dense FP32/BF16 models with SGD or AdamW, standard loss and Tanh, ReLU, Sigmoid or Identity. Choose Auto for WASM fallback.',
         )
-      const desired =
+      let desired =
         possible &&
         (c.backend === 'WebGPU' || (c.backend === 'Auto' && (tasks.length >= 4 || g.count >= 8192)))
       if (desired && !context && !noGPU) {
@@ -201,13 +268,70 @@ async function execute(list: Task[], sweep: boolean, start?: State, last = true)
         }
       }
       if (c.backend === 'WebGPU' && !context) throw Error('WebGPU unavailable. Select Auto or WASM.')
+      const threads = sweep ? Math.min(cpuLimit(g), tasks.length) : 1
+      let calibration: Profile['calibration']
+      let reason =
+        c.backend !== 'Auto'
+          ? 'Manual selection'
+          : !possible
+            ? 'WASM required for this configuration'
+            : !desired
+              ? 'Small job'
+              : 'WebGPU unavailable'
+      if (desired && context && c.backend === 'Auto') {
+        try {
+          // Measure disposable, warm training steps. Preserve the real stream and optimizer state.
+          // Cap calibration work for a very large model.
+          if (g.count * c.batch < 40e6) {
+            const count = Math.min(max, tasks.length, 4)
+            const trial = await machine(c)
+            const test = new GpuBatch(
+              context,
+              Array.from({ length: count }, () => c),
+              g,
+              Array.from({ length: count }, () => trial.state(0)),
+            )
+            try {
+              trial.grad(0)
+              trial.update(0)
+              await test.advance(0, 1, false)
+              const amount = Math.min(c.steps, g.count * c.batch > 1e6 ? 2 : 6)
+              let t0 = performance.now()
+              for (let t = 0; t < amount; t++) {
+                trial.grad(t)
+                trial.update(t)
+              }
+              const cpuMs = (performance.now() - t0) / amount
+              t0 = performance.now()
+              await test.advance(0, amount, false)
+              const gpuMs = (performance.now() - t0) / (amount * count)
+              calibration = { cpu: cpuMs, gpu: gpuMs }
+              desired =
+                gpuMs < cpuMs / threads || (!!c.probe && c.probeFormat !== 'FP64' && g.count >= 8192)
+              reason = desired ? 'Measured throughput and probe support' : 'Measured CPU throughput'
+            } finally {
+              test.destroy()
+            }
+          } else reason = 'Large dense model'
+        } catch (error) {
+          desired = false
+          reason = 'Calibration failed'
+          send({ type: 'fallback', message: String(error) })
+        }
+      }
+      if ((!desired || !context) && threads > 1 && typeof Worker !== 'undefined') {
+        await pool(tasks, threads, reason, calibration)
+        if (!tasks.length) continue
+        reason = 'Nested workers unavailable'
+      }
       while (tasks.length) {
+        if (c.backend === 'WebGPU' && !context) throw Error('WebGPU device was lost.')
         const group = tasks.splice(0, desired && context ? max : 1)
         await yieldUI()
         send({ type: 'active', ids: group.map((t) => t.id) })
         try {
-          if (desired && context) await gpu(group, sweep, start)
-          else await cpu(group[0], sweep, start)
+          if (desired && context) await gpu(group, sweep, reason, start, calibration)
+          else await cpu(group[0], sweep, send, yieldUI, reason, 1, start, calibration, () => stopping)
         } catch (e) {
           if (desired && c.backend === 'Auto') {
             noGPU = true
@@ -215,7 +339,21 @@ async function execute(list: Task[], sweep: boolean, start?: State, last = true)
             send({ type: 'fallback', message: String(e) })
             for (const task of group) {
               send({ type: 'restart', id: task.id })
-              await cpu(task, sweep, start)
+              try {
+                await cpu(
+                  task,
+                  sweep,
+                  send,
+                  yieldUI,
+                  'WebGPU fallback',
+                  1,
+                  start,
+                  undefined,
+                  () => stopping,
+                )
+              } catch (error) {
+                send({ type: 'error', ids: [task.id], message: String(error) })
+              }
             }
           } else send({ type: 'error', ids: group.map((t) => t.id), message: String(e) })
         }
@@ -228,8 +366,15 @@ async function execute(list: Task[], sweep: boolean, start?: State, last = true)
 }
 let cached: { key: string; m: Machine } | undefined
 self.onmessage = async ({ data: d }) => {
+  if (d.type === 'stop') {
+    paused = false
+    stopping = true
+    return
+  }
   if (d.type === 'pause') {
+    if (stopping) return
     paused = d.value
+    children.forEach((w) => w.postMessage(d))
     return
   }
   if (d.type === 'view' || d.type === 'fork') {
@@ -247,6 +392,7 @@ self.onmessage = async ({ data: d }) => {
         const buffers = [
           result.v,
           result.g,
+          result.master,
           result.m,
           result.s,
           result.surface,
@@ -265,6 +411,7 @@ self.onmessage = async ({ data: d }) => {
   }
   try {
     paused = false
+    stopping = false
     if (d.prioritize) await execute(d.list.slice(0, 48), d.sweep, d.start, false)
     await execute(d.prioritize ? d.list.slice(48) : d.list, d.sweep, d.start)
   } catch (error) {

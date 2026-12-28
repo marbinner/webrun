@@ -1,4 +1,4 @@
-import { type Config, acts } from './config'
+import { type Config, master } from './config'
 // op numbers match engine/src/graph.rs
 export const ops = [
   'Input',
@@ -73,7 +73,7 @@ export function compile(c: Config) {
     return emit('Bias ' + layer, 3, x.rows, width, mm, b)
   }
   function activate(x: Tensor) {
-    return unary(acts.indexOf(c.activation) + 5, x)
+    return unary(ops.indexOf(c.activation), x)
   }
   const x = emit('Features', 0, 1, 2),
     target = emit('Labels', 0, 1, 1)
@@ -183,12 +183,12 @@ export function compile(c: Config) {
     (t, node) => t + node.rows * node.cols * (node.op === 1 ? 4 : node.op === 19 ? 2 : 2 * batch),
     0,
   )
-  const bytes = floats * scalar
+  const bytes = (floats + (master(c.precision) ? count : 0)) * scalar
   const probeScalar = c.probeFormat === 'Same' ? scalar : c.probeFormat === 'FP64' ? 8 : 4
   const probeBytes = c.probe
     ? floats * probeScalar * (probeScalar === scalar ? 2 : 3) + count * 8 * (c.iters + 3)
     : 0
-  const traceBytes = count * scalar * 3 * (c.steps + 1)
+  const traceBytes = count * scalar * (master(c.precision) ? 4 : 3) * (c.steps + 1)
   if (bytes + probeBytes > 1250e6)
     throw Error('Graph and probes exceed 1.25 GB. Lower width, depth, samples or Lanczos iterations.')
   if (c.record === 'Full' && traceBytes > 256e6)

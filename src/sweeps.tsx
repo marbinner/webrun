@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ArrowRight, Download, X, Braces, Save, RefreshCw } from 'lucide-react'
+import { Sigma, ArrowRight, Download, X, Braces, Save, RefreshCw } from 'lucide-react'
 import {
   type Config,
   type Axes,
@@ -7,6 +7,7 @@ import {
   registry,
   expand,
   mini,
+  roundingStudy,
   full,
   pilot,
   study,
@@ -63,14 +64,14 @@ function value(r: Run, score: string) {
       return m.val
   }
 }
-function summarize(rs: Run[], score: string) {
+function summarize(rs: Run[], score: string, profile: string) {
   let vals = rs.map((r) => value(r, score)).filter((x): x is number => x != null && Number.isFinite(x))
   let incompletePairs = 0,
     failedPairs = 0
   if (score === 'Paired Δ loss') {
     const pairs = new Map<string, Record<string, Run>>()
     for (const r of rs) {
-      if (r.c.precision !== 'BF16' && r.c.precision !== 'FP32') continue
+      if (r.c.precision !== profile && r.c.precision !== 'FP32') continue
       const { precision, ...other } = r.c,
         key = JSON.stringify(other)
       const entry = pairs.get(key) ?? {}
@@ -84,7 +85,7 @@ function summarize(rs: Run[], score: string) {
         continue
       }
       const a = pair.FP32 && value(pair.FP32, 'Validation loss')
-      const b = pair.BF16 && value(pair.BF16, 'Validation loss')
+      const b = pair[profile] && value(pair[profile], 'Validation loss')
       if (a == null || b == null) incompletePairs++
       else vals.push(b - a)
     }
@@ -154,18 +155,22 @@ function Results({
   group,
   active,
   inspect,
+  setup,
   busy,
   rev,
 }: {
   group: Run[]
   active: number[]
   inspect: (r: Run) => void
+  setup: (r: Run) => void
   busy: boolean
   rev: number
 }) {
   const [metric, setMetric] = useState(scores[0]),
     [h, setH] = useState<Field>('lr'),
-    [v, setV] = useState<Field>('width')
+    [v, setV] = useState<Field>(() =>
+      new Set(group.map((r) => r.c.precision)).size > 2 ? 'precision' : 'width',
+    )
   const [filters, setFilters] = useState<Record<string, string>>({}),
     [selected, setCell] = useState(''),
     [page, setPage] = useState(0)
@@ -176,6 +181,9 @@ function Results({
     const keys = (Object.keys(options) as Field[]).filter((k) => options[k].length > 1)
     return { keys, options }
   }, [group])
+  const [profile, setProfile] = useState('BF16')
+  const choices = options.precision.map(String).filter((p) => p !== 'FP32')
+  const target = choices.includes(profile) ? profile : (choices[0] ?? 'BF16')
   const paired = metric === 'Paired Δ loss'
   const varied = keys.filter((k) => !(paired && k === 'precision'))
   const axes = [...new Set<Field>([...varied, 'width', 'lr'])]
@@ -186,6 +194,7 @@ function Results({
   const sets = x === 'dataset' || y === 'dataset' ? ['All datasets'] : options.dataset
   const cells = new Map<string, Run[]>()
   for (const r of group) {
+    if (paired && !['FP32', target].includes(r.c.precision)) continue
     if (!facets.every((k) => !filters[k] || filters[k] === 'All' || String(r.c[k]) === filters[k]))
       continue
     const key = [sets.length === 1 ? sets[0] : r.c.dataset, r.c[x], r.c[y]].join('|')
@@ -193,8 +202,8 @@ function Results({
     cells.get(key)!.push(r)
   }
   const summaries = useMemo(
-    () => new Map([...cells].map(([k, rs]) => [k, summarize(rs, metric)])),
-    [group, rev, filters, metric, x, y],
+    () => new Map([...cells].map(([k, rs]) => [k, summarize(rs, metric, target)])),
+    [group, rev, filters, metric, x, y, target],
   )
   const available = [...summaries.values()].flatMap((m) => (m.median == null ? [] : [m.median]))
   const lo = Math.min(...available),
@@ -272,8 +281,23 @@ function Results({
       )}
       {paired && (
         <p>
-          BF16 minus FP32 validation loss, matched on all other settings. Only completed pairs
-          contribute.
+          {choices.length && options.precision.includes('FP32') ? (
+            <>
+              <Pick
+                label="Compare precision"
+                value={target}
+                set={(p) => {
+                  setProfile(p)
+                  setPage(0)
+                  setCell('')
+                }}
+                options={choices}
+              />{' '}
+              minus FP32 validation loss. Only matched, completed pairs contribute.
+            </>
+          ) : (
+            'Include FP32 and a second precision to compare paired loss.'
+          )}
         </p>
       )}
       {options[x].length * options[y].length <= 900 ? (
@@ -393,10 +417,18 @@ function Results({
                 <td>
                   <button
                     className="link"
-                    disabled={!r.done || !!r.error || busy}
+                    disabled={!r.done || !!r.error || busy || r.legacy}
                     onClick={() => inspect(r)}
                   >
-                    Replay <ArrowRight />
+                    {r.states.at(-1)?.t === r.c.steps ? 'Open' : 'Replay'} <ArrowRight />
+                  </button>
+                  <button
+                    className="icon trial-setup"
+                    title={'Setup for trial ' + r.id}
+                    disabled={r.legacy}
+                    onClick={() => setup(r)}
+                  >
+                    <Sigma />
                   </button>
                 </td>
               </tr>
@@ -419,6 +451,7 @@ interface Props {
   active: number[]
   start: (c: Config[], reuse: boolean) => void
   inspect: (r: Run) => void
+  setup: (r: Run) => void
   pause: () => void
   cancel: () => void
   rev: number
@@ -435,6 +468,7 @@ export function Sweeps({
   active,
   start,
   inspect,
+  setup,
   pause,
   cancel,
   rev,
@@ -488,8 +522,12 @@ export function Sweeps({
       setRef(draft)
       return
     }
-    setRef(study)
-    setCustom(axesText(name === 'Quick' ? mini : name === 'Pilot' ? pilot : full))
+    setRef(name === 'Precision' ? { ...study, backend: 'WASM' } : study)
+    setCustom(
+      axesText(
+        name === 'Quick' ? mini : name === 'Pilot' ? pilot : name === 'Precision' ? roundingStudy : full,
+      ),
+    )
   }
   const current = group.length ? group : inputs.rows.map((c, i) => makeEmpty(i + 1, c))
   const completed = group.filter((r) => r.done).length,
@@ -550,16 +588,24 @@ export function Sweeps({
               ))}
             </div>
             <p>
-              {preset === 'Quick'
-                ? 'A short learning-rate sweep on two moons.'
-                : preset === 'Pilot'
-                  ? 'Endpoints of the full study across all three datasets.'
-                  : preset === 'Full'
-                    ? 'Matched FP32 and BF16 study. Can take hours with full curvature probes.'
-                    : 'Axis values override the base settings shown here.'}
+              {preset === 'Precision'
+                ? 'Matched WASM runs isolate the effect of BF16, stochastic rounding and FP32 master weights for BF16 and FP8.'
+                : preset === 'Quick'
+                  ? 'A short learning-rate sweep on two moons.'
+                  : preset === 'Pilot'
+                    ? 'Endpoints of the full study across all three datasets.'
+                    : preset === 'Full'
+                      ? 'Matched FP32 and BF16 study. Can take hours with full curvature probes.'
+                      : 'Axis values override the base settings shown here.'}
             </p>
+            <button
+              className={'secondary study-profile ' + (preset === 'Precision' ? 'highlight' : '')}
+              onClick={() => applyPreset('Precision')}
+            >
+              Compare precision · 40 trials
+            </button>
             <div className="summary-line">
-              {ref.model} · {ref.optimizer} · {ref.steps} steps · {ref.batch} batch
+              {ref.backend} · {ref.model} · {ref.optimizer} · {ref.steps} steps · {ref.batch} batch
             </div>
             {preset === 'Custom' && (
               <button className="link" onClick={() => setRef(draft)}>
@@ -638,12 +684,12 @@ export function Sweeps({
               {inputs.error ? (
                 <span className="error">{inputs.error}</span>
               ) : (
-                `${bytes(inputs.peak)} estimated peak per CPU graph. Store metrics only and replay runs for inspection.`
+                `${bytes(inputs.peak)} estimated peak per CPU graph. Initial and final states are saved when they fit within 64 MB across the sweep. Larger sweeps keep measurements only.`
               )}
             </div>
           </section>
         </div>
-        {group.length > 0 && !busy && group.some((r) => !r.done || r.error) && (
+        {group.length > 0 && !busy && group.some((r) => !r.done || r.error || r.legacy) && (
           <button
             className="continue"
             onClick={() =>
@@ -694,6 +740,7 @@ export function Sweeps({
               group={current}
               active={active}
               inspect={inspect}
+              setup={setup}
               rev={rev}
               busy={busy}
             />

@@ -167,3 +167,16 @@ pub fn quantize(x: f32, format: u32) -> f32 {
         _ => x,
     }
 }
+
+// Counter-based rounding noise keeps minibatch sampling, replay, and lane order independent.
+// Each discarded 16-bit fraction is the probability of rounding away from zero.
+pub fn stochastic_bf16(value: f32, seed: u32, step: u32, index: u32) -> f32 {
+    if !value.is_finite() {
+        return value;
+    }
+    let mut x = seed ^ step.wrapping_mul(0x9e3779b9) ^ index.wrapping_mul(0x85ebca6b);
+    x = (x ^ (x >> 16)).wrapping_mul(0x7feb352d);
+    x = (x ^ (x >> 15)).wrapping_mul(0x846ca68b);
+    x ^= x >> 16;
+    f32::from_bits(value.to_bits().wrapping_add(x & 0xffff) & 0xffff0000)
+}

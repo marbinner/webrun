@@ -1,4 +1,5 @@
-import { useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
+import { PanelControls, useTile } from './board'
+import { useId, useState, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
 import { Maximize2, Minimize2, Info, ChevronDown, Check, SlidersHorizontal } from 'lucide-react'
 import { type Config, data, fmt } from './config'
 import { type Row, type View } from './engine'
@@ -41,6 +42,7 @@ export function Panel({
   children: ReactNode
   className?: string
 }) {
+  const tile = useTile()
   const [big, setBig] = useState(false)
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
@@ -52,14 +54,25 @@ export function Panel({
   return (
     <div className={'panel ' + className + (big ? ' enlarged' : '')}>
       <div className="panel-top">
-        <h3>{title}</h3>
-        {info && <Hint text={info} />}
+        {!big && <PanelControls title={title} />}
+        <h3
+          title={title}
+          onDoubleClick={() => {
+            if (!big) tile?.toggle()
+          }}
+        >
+          {title}
+        </h3>
+        {info && !tile?.closed && <Hint text={info} />}
         <div className="spacer" />
-        {action}
+        {!tile?.closed && action}
         <button
           className="icon"
           title={big ? 'Restore' : 'Expand ' + title}
-          onClick={() => setBig(!big)}
+          onClick={() => {
+            if (tile?.closed) tile.toggle()
+            else setBig(!big)
+          }}
         >
           {big ? <Minimize2 /> : <Maximize2 />}
         </button>
@@ -334,7 +347,7 @@ export function Plot({
     Math.round((i * steps) / (w < 380 ? 4 : 6)),
   )
   const round = (v: number) => v.toFixed(2)
-  const id = title.replace(/\W/g, '')
+  const id = useId()
   function fromEvent(e: React.PointerEvent) {
     return Math.min(
       steps,

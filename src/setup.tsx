@@ -1,0 +1,387 @@
+import { memo, useState, useMemo } from 'react'
+import katex from 'katex'
+import 'katex/dist/katex-swap.min.css'
+import { Pin, PinOff, Download } from 'lucide-react'
+import { Modal, validate, download } from './controls'
+import { type Config, precisionInfo, lrAt, master } from './config'
+import { type Graph, type Tensor, ops } from './graph'
+import { type Run, runName, phases } from './run'
+
+const tex = String.raw
+const Eq = memo(function Equation({ children }: { children: string }) {
+  // Only templates, validated enums, numeric values and graph IDs feed the renderer.
+  const __html = katex.renderToString(children, { throwOnError: false, trust: false, strict: 'error' })
+  return <div className="equation" dangerouslySetInnerHTML={{ __html }} />
+})
+function num(n: number) {
+  const [x, e] = String(n).split('e')
+  return e ? tex`${x}\cdot 10^{${Number(e)}}` : x
+}
+function ref(p: Tensor) {
+  if (!p.op) return p.id ? 'y' : 'x'
+  if (p.op === 1) return p.name === 'Position table' ? 'P' : p.name[0] + '_{' + p.layer + '}'
+  return 'T_{' + p.id + '}'
+}
+function expression(g: Graph, p: Tensor) {
+  const [a, b] = p.from.map((id) => ref(g.nodes[id]))
+  const name = ref(p)
+  const shape = tex`\mathbb R^{${p.rows}\times ${p.cols}}`
+  if (p.op <= 1) return tex`${name}\in ${shape}`
+  const forms = [
+    '',
+    '',
+    tex`${a}\,${b}`,
+    tex`${a}+${b}`,
+    tex`${a}\odot ${b}`,
+    tex`\tanh(${a})`,
+    tex`\max(0,${a})`,
+    tex`\sigma(${a})`,
+    tex`${a}\odot\sigma(${a})`,
+    tex`\sin(${a})`,
+    tex`\operatorname{reshape}_{${p.rows}\times ${p.cols}}(${a})`,
+    tex`\operatorname{LN}_{10^{-5}}(${a})`,
+    tex`\operatorname{softmax}(${a})`,
+    tex`${a}\,${b}^{\top}/\sqrt{${g.nodes[p.from[0]]?.cols}}`,
+    tex`${a}\,${b}`,
+    tex`\operatorname{mean}_{\text{tokens}}(${a})`,
+    tex`\operatorname{patch}_{3,\,\text{zero}}(${a})`,
+    tex`\log(1+e^{${a}})-${b}${a}`,
+    tex`(${a})^2`,
+    tex`\operatorname{mean}_{B}(${a})`,
+    tex`-${a}`,
+    tex`\exp(${a})`,
+    tex`\log(${a})`,
+  ]
+  return tex`${name}=${forms[p.op]}\;\in ${shape}`
+}
+function rate(c: Config) {
+  const x = num(c.lr)
+  return c.schedule === 'Cosine'
+    ? tex`\frac{${x}}{2}(1+\cos(\pi t/${c.steps}))`
+    : c.schedule === 'Linear'
+      ? tex`${x}(1-t/${c.steps})`
+      : x
+}
+function optimizer(c: Config) {
+  const b = num(c.momentum),
+    d = num(c.decay)
+  const decay = tex`d_t=g_t+${d}\,w_t`
+  const adaptive = tex`\Delta_t=\eta_t\frac{d_t}{\sqrt{v_{t+1}}+10^{-8}}`
+  switch (c.optimizer) {
+    case 'AdamW':
+      return [
+        tex`\beta_1=${b},\quad \beta_2=0.999,\quad \lambda=${d}`,
+        tex`m_{t+1}=\beta_1m_t+(1-\beta_1)g_t`,
+        tex`v_{t+1}=\beta_2v_t+(1-\beta_2)g_t^2`,
+        tex`\hat m_s=m_s/(1-\beta_1^s),\quad\hat v_s=v_s/(1-\beta_2^s)`,
+        tex`\Delta_t=\eta_t\left(\frac{\hat m_{t+1}}{\sqrt{\hat v_{t+1}}+10^{-8}}+\lambda w_t\right)`,
+      ]
+    case 'SGD':
+      return [decay, tex`m_{t+1}=${b}\,m_t+d_t,\quad\Delta_t=\eta_t m_{t+1}`]
+    case 'RMSProp':
+      return [decay, tex`v_{t+1}=\beta v_t+(1-\beta)d_t^2,\quad\beta=${b}`, adaptive]
+    case 'AdaGrad':
+      return [decay, tex`v_{t+1}=v_t+d_t^2`, adaptive]
+    default:
+      return [
+        tex`m_{t+1}=\beta m_t+g_t,\quad \beta=${b},\quad \lambda=${d}`,
+        tex`\Delta_t=U(\eta_t,g_t,w_t,m_t,\lambda,t,\beta)`,
+      ]
+  }
+}
+function Model({ c, g }: { c: Config; g: Graph }) {
+  const [expanded, expand] = useState(false)
+  const dense = ['MLP', 'Residual', 'Deep linear', 'Linear'].includes(c.model)
+  const depth = c.model === 'Linear' ? 0 : c.depth
+  const residual = c.model === 'Residual' && depth > 1
+  const activation = c.model === 'Deep linear' ? 'Identity' : c.activation
+  const op =
+    activation === 'Identity'
+      ? ''
+      : activation === 'Tanh'
+        ? tex`\tanh`
+        : tex`\operatorname{${activation}}`
+  return (
+    <section>
+      <h3>
+        02 · Model{' '}
+        <small>
+          {c.model} · {g.count.toLocaleString('en-US')} parameters
+        </small>
+      </h3>
+      {dense ? (
+        <>
+          <Eq>{tex`h_0=x,\quad d_0=2,\quad ${depth ? 'd_{1:' + depth + '}=' + c.width + ',\\quad ' : ''}d_{${depth + 1}}=1`}</Eq>
+          {residual && <Eq>{tex`h_1=${op}(xW_1+b_1)`}</Eq>}
+          {depth > 0 && (
+            <Eq>{tex`h_l=${op}(h_{l-1}W_l+b_l)${residual ? '+h_{l-1}' : ''},\quad ${residual ? 2 : 1}\le l\le ${depth}`}</Eq>
+          )}
+          <Eq>{tex`z=f_\theta(x)=h_{${depth}}W_{${depth + 1}}+b_{${depth + 1}}`}</Eq>
+        </>
+      ) : (
+        <>
+          {c.model === 'Custom' ? (
+            <pre>{c.graph}</pre>
+          ) : (
+            <p>
+              {c.depth}{' '}
+              {c.model === 'Transformer'
+                ? 'single-head pre-norm attention blocks with learned positions and a 2× feed-forward expansion'
+                : 'width-three convolution layers with zero padding'}{' '}
+              · {c.width} channels · {c.activation} · two tokens with mean pooling.
+            </p>
+          )}
+          <Eq>{tex`z=f_\theta(x)=T_{${g.output}}`}</Eq>
+        </>
+      )}
+      <details onToggle={(e) => expand(e.currentTarget.open)}>
+        <summary>All {g.nodes.length} tensor equations and shapes</summary>
+        <p>
+          Per-example shapes. Biases broadcast over rows. Normalization and softmax operate across
+          columns.
+        </p>
+        {expanded &&
+          g.nodes.map((p) => (
+            <div className="tensor-equation" key={p.id}>
+              <small>
+                #{p.id} · {ops[p.op]}
+              </small>
+              <Eq>{expression(g, p)}</Eq>
+            </div>
+          ))}
+      </details>
+    </section>
+  )
+}
+function Specification({ r, draft, step }: { r: Run; draft: boolean; step: number }) {
+  const stages = phases(r)
+  const index = stages.findIndex((a) => step < a.stop)
+  const [override, choose] = useState<{ step: number; index: number }>()
+  const selected = override?.step === step ? override.index : index < 0 ? stages.length - 1 : index
+  const { start, stop, c, path } = stages[selected]
+  const g = useMemo(() => {
+    try {
+      return validate(c)
+    } catch (err) {
+      return String(err)
+    }
+  }, [c])
+  if (typeof g === 'string') return <p role="alert">{g}</p>
+  const loss =
+    c.loss === 'Cross-entropy'
+      ? tex`\log(1+e^z)-yz`
+      : c.loss === 'MSE'
+        ? tex`(\sigma(z)-y)^2`
+        : ref(g.nodes.at(-2)!)
+  const wide = c.precision === 'FP64'
+  const scale = num(c.scale)
+  const init =
+    c.init === 'Normal'
+      ? tex`\mathcal N(0,${scale}^2/d_\text{in})`
+      : tex`\mathcal U(-a,a),\quad a=${scale}\sqrt{\frac{6}{d_\text{in}${c.init === 'Xavier' ? tex`+d_\text{out}` : ''}}}`
+  const current = Math.max(start, Math.min(step, stop - 1))
+  return (
+    <>
+      {stages.length > 1 && (
+        <label className="fieldbox">
+          Training phase
+          <select value={selected} onChange={(e) => choose({ step, index: +e.target.value })}>
+            {stages.map((v, i) => (
+              <option key={i} value={i}>
+                Steps {v.start} → {v.stop} · {v.c.schedule} · η {v.c.lr}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <section>
+        <h3>
+          01 · Data <small>{c.dataset} · binary classification</small>
+        </h3>
+        <Eq>{tex`x_i\in\mathbb R^{2},\quad y_i\in\{0,1\}`}</Eq>
+        <Eq>{tex`\epsilon_i\sim\mathcal N(0,\sigma_x^2 I_2),\quad \sigma_x=${num(c.noise)}`}</Eq>
+        <p>
+          {c.size} training and {c.size} validation examples · additive noise · data seeds {c.dataSeed}{' '}
+          and {c.dataSeed + 79219}.{' '}
+          {c.batch === c.size
+            ? 'Full batch in dataset order.'
+            : 'Shuffled each epoch, carrying batches across epoch boundaries.'}
+        </p>
+      </section>
+      <Model c={c} g={g} />
+      <section>
+        <h3>
+          03 · Objective <small>{c.loss}</small>
+        </h3>
+        <Eq>{tex`\ell(z,y)=${loss}`}</Eq>
+        {c.loss === 'Custom' && <pre>{c.objective}</pre>}
+        <Eq>{tex`L_t(\theta)=\frac{1}{${c.batch}}\sum_{i\in B_t}\ell(f_\theta(x_i),y_i),\quad g_t=\nabla_\theta L_t(\theta_t)`}</Eq>
+      </section>
+      <section>
+        <h3>
+          04 · Initialization{' '}
+          <small>
+            {c.init} · seed {c.seed}
+          </small>
+        </h3>
+        <Eq>{tex`W_{ij}\sim ${init}`}</Eq>
+        <p>
+          Biases and optimizer buffers start at zero. The run seed fixes initialization, minibatch order
+          and stochastic rounding.
+        </p>
+      </section>
+      <section>
+        <h3>
+          05 · Update rule{' '}
+          <small>
+            {c.optimizer} · {c.schedule}
+          </small>
+        </h3>
+        <Eq>{tex`\eta_t=${rate(c)},\quad ${start}\le t<${stop}`}</Eq>
+        {!draft && stop > start && (
+          <p>
+            Update at step {current} uses η = {lrAt(c, current)}. Batch size {c.batch}.
+          </p>
+        )}
+        {optimizer(c).map((eq) => (
+          <Eq key={eq}>{eq}</Eq>
+        ))}
+        {c.optimizer === 'Custom' && <pre>U = {c.update}</pre>}
+        <Eq>
+          {master(c.precision)
+            ? tex`w_{t+1}=w_t-\Delta_t,\quad\theta_{t+1}=Q(w_{t+1})`
+            : tex`\theta_{t+1}=Q(w_t-\Delta_t),\quad w_t=\theta_t`}
+        </Eq>
+      </section>
+      <section>
+        <h3>
+          06 · Numerics{' '}
+          <small>
+            {c.precision} · {path || c.backend}
+          </small>
+        </h3>
+        <p>
+          Q denotes parameter storage. {precisionInfo(c.precision)} Activations{' '}
+          {wide ? 'FP64' : c.actFormat} · adjoints {wide ? 'FP64' : c.gradFormat} · requested backend{' '}
+          {c.backend}.
+        </p>
+      </section>
+      <section>
+        <h3>
+          07 · Measurements <small>{c.record} recording</small>
+        </h3>
+        <p>
+          Training every step · validation every {c.valid} steps and at the end.{' '}
+          {c.probe
+            ? 'Largest Hessian eigenvalue every ' +
+              c.probe +
+              ' steps and at the end on the first ' +
+              (c.probeSize || c.size) +
+              ' training examples. Up to ' +
+              c.iters +
+              ' Lanczos iterations in ' +
+              (c.probeFormat === 'Same' ? (wide ? 'FP64' : 'FP32') : c.probeFormat) +
+              '.'
+            : 'Hessian probes disabled.'}
+        </p>
+      </section>
+      <details>
+        <summary>Exact configuration JSON</summary>
+        <pre>{JSON.stringify(c, null, 2)}</pre>
+      </details>
+    </>
+  )
+}
+export function Dock({ run, step, unpin }: { run: Run; step: number; unpin: () => void }) {
+  return (
+    <div className="setup-dock">
+      <div className="config-title">
+        <h2>{runName(run.id)} · Setup</h2>
+        <div className="spacer" />
+        <button className="icon" title="Unpin setup" onClick={unpin}>
+          <PinOff />
+        </button>
+      </div>
+      <div className="dialog-body setup-body">
+        <Specification key={run.id + '-' + run.c.steps} r={run} step={step} draft={false} />
+      </div>
+    </div>
+  )
+}
+export default function RunSetup({
+  run,
+  draft,
+  other,
+  step,
+  close,
+  trial,
+  pin,
+}: {
+  run?: Run
+  draft: Config
+  other?: Run
+  step: number
+  close: () => void
+  trial?: boolean
+  pin?: () => void
+}) {
+  const [source, select] = useState(run ? 'run' : 'draft')
+  const active = source === 'run' ? run : source === 'other' ? other : undefined
+  const r = active ?? {
+    id: 0,
+    c: draft,
+    path: '',
+    rows: [],
+    states: [],
+    done: false,
+    divergent: false,
+    ms: 0,
+  }
+  const data = {
+    schema: 'webrun.training/v1',
+    phases: phases(r),
+    completedSteps: active?.rows.at(-1)?.t ?? 0,
+    parent: active?.parent,
+    fork: active?.fork,
+  }
+  return (
+    <Modal name="Run setup" close={close} wide>
+      <div className="setup-tabs">
+        {run && (
+          <button className={source === 'run' ? 'selected' : ''} onClick={() => select('run')}>
+            {trial ? 'Trial ' + run.id : runName(run.id)}
+          </button>
+        )}
+        {other && (
+          <button className={source === 'other' ? 'selected' : ''} onClick={() => select('other')}>
+            {runName(other.id)}
+          </button>
+        )}
+        <button className={source === 'draft' ? 'selected' : ''} onClick={() => select('draft')}>
+          Draft
+        </button>
+        <div className="spacer" />
+        {pin && active === run && (
+          <button className="pin-setup" onClick={pin}>
+            <Pin />
+            Pin setup
+          </button>
+        )}
+        <button
+          title="Export setup JSON"
+          className="icon"
+          onClick={() => download('training-setup.json', JSON.stringify(data, null, 2))}
+        >
+          <Download />
+        </button>
+      </div>
+      <div key={source} className="dialog-body setup-body">
+        <Specification
+          r={r}
+          draft={!active}
+          step={active === run ? step : (active?.rows.at(-1)?.t ?? 0)}
+        />
+      </div>
+    </Modal>
+  )
+}

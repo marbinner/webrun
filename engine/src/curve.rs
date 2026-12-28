@@ -42,7 +42,7 @@ fn dot(x: &[f64], y: &[f64]) -> f64 {
 }
 // Largest algebraic Ritz pair on a small symmetric tridiagonal via Jacobi.
 #[allow(clippy::needless_range_loop)] // Jacobi rotations update both rows and columns.
-fn eigen(diag: &[f64], off: &[f64]) -> (f64, f64) {
+pub fn eigen(diag: &[f64], off: &[f64]) -> (f64, f64) {
     let n = diag.len();
     let mut a = vec![vec![0.; n]; n];
     let mut last = vec![0.; n];

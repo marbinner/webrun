@@ -18,7 +18,17 @@ import {
   GitFork,
   Trash2,
 } from 'lucide-react'
-import { type Config, base, registry, type Field, checked, datasets, acts, compact } from './config'
+import {
+  type Config,
+  base,
+  registry,
+  type Field,
+  checked,
+  datasets,
+  acts,
+  compact,
+  precisionInfo,
+} from './config'
 import { compile, customUpdate } from './graph'
 import { Mini, Hint } from './plots'
 
@@ -175,17 +185,21 @@ export const bytes = (v: number) =>
     : v > 1e9
       ? (v / 1e9).toFixed(1) + ' GB'
       : (v / 1e6).toFixed(1) + ' MB'
+const sections = ['Data', 'Learning', 'Graph builder', 'Precision', 'Recording']
 export function Advanced({
+  section,
   initial,
   save,
   close,
   code = false,
 }: {
+  section: string
   initial: Config
   save: Change
   close: () => void
   code?: boolean
 }) {
+  const [tab, show] = useState(sections.includes(section) ? section : 'Learning')
   const [c, set] = useState(initial)
   const [json, edit] = useState(JSON.stringify(c, null, 2))
   const [error, setError] = useState('')
@@ -238,7 +252,16 @@ export function Advanced({
   }
   return (
     <Modal name={code ? 'Experiment JSON' : 'Experiment settings'} close={close} wide>
-      <div className="dialog-body">
+      {!code && (
+        <div className="setting-tabs">
+          {sections.map((name) => (
+            <button key={name} className={tab === name ? 'selected' : ''} onClick={() => show(name)}>
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="dialog-body" key={tab}>
         {code ? (
           <>
             <p>
@@ -253,114 +276,166 @@ export function Advanced({
           </>
         ) : (
           <>
-            <h4>Data & initialization</h4>
-            {group(['dataset', 'size', 'noise', 'dataSeed', 'init', 'scale'])}
-            <h4>Learning</h4>
-            {group(['loss', 'schedule', 'decay', 'optimizer', 'lr', 'momentum'])}
-            {c.loss === 'Custom' && (
-              <label className="fieldbox">
-                Per-example loss, averaged over the batch
-                <input value={c.objective} onChange={(e) => set({ ...c, objective: e.target.value })} />
-                <small>
-                  Use out for logits and y for labels. Supports elementwise graph functions below.
-                </small>
-              </label>
+            {tab === 'Data' && (
+              <>
+                <h4>Data & initialization</h4>
+                {group(['dataset', 'size', 'noise', 'dataSeed', 'init', 'scale'])}
+                <p>
+                  Training and validation have the same sample count and independent splits. The data
+                  seed keeps them fixed when the training seed changes.
+                </p>
+              </>
             )}
-            {c.optimizer === 'Custom' && (
-              <label className="fieldbox">
-                Update subtracted from each weight
-                <input value={c.update} onChange={(e) => set({ ...c, update: e.target.value })} />
-                <small>
-                  Use + − * / and parentheses with lr, w, g, beta, m (previous momentum), decay and t.
-                  Momentum follows m = beta * m + g.
-                </small>
-              </label>
+            {tab === 'Learning' && (
+              <>
+                <h4>Learning</h4>
+                {group(['loss', 'schedule', 'decay', 'optimizer', 'lr', 'momentum'])}
+                {c.loss === 'Custom' && (
+                  <label className="fieldbox">
+                    Per-example loss, averaged over the batch
+                    <input
+                      value={c.objective}
+                      onChange={(e) => set({ ...c, objective: e.target.value })}
+                    />
+                    <small>
+                      Use out for logits and y for labels. Supports elementwise graph functions below.
+                    </small>
+                  </label>
+                )}
+                {c.optimizer === 'Custom' && (
+                  <label className="fieldbox">
+                    Update subtracted from each weight
+                    <input value={c.update} onChange={(e) => set({ ...c, update: e.target.value })} />
+                    <small>
+                      Use + − * / and parentheses with lr, w, g, beta, m (previous momentum), decay and
+                      t. Momentum follows m = beta * m + g.
+                    </small>
+                  </label>
+                )}
+                {group(['batch', 'steps', 'seed'])}
+                <p>
+                  Momentum sets the SGD velocity coefficient, the AdamW first moment or the RMSProp
+                  moving average. AdaGrad ignores it.
+                </p>
+              </>
             )}
-            <h4>Precision & execution</h4>
-            {group([
-              'backend',
-              'precision',
-              'probeFormat',
-              ...(c.precision === 'FP64' ? [] : (['actFormat', 'gradFormat'] as Field[])),
-            ])}
-            <p>
-              FP64 runs on the CPU. Other profiles use FP32 arithmetic. Low precision simulates rounding
-              on parameter storage, after activation or during backpropagation. INT8 uses a fixed ±1
-              range. FP8 saturates at the format limit. Probes use the smooth objective.
-            </p>
-            <h4>History & measurements</h4>
-            {group(['record', 'valid', 'probe', 'probeSize', 'iters'])}
-            <p>
-              Use 0 for full probe samples or 0 for Hessian frequency to disable it. Full stores every
-              parameter and optimizer state up to 256 MB. Auto can use periodic checkpoints. Inspected
-              tensors are recomputed from the nearest state.
-            </p>
-            <h4>
-              Graph builder <Hint text="Append operations to the model. The output is a single logit." />
-            </h4>
-            {group(['model', 'width', 'depth'])}
-            <div className="builder">
-              <select aria-label="Operation" value={op} onChange={(e) => setOp(e.target.value)}>
-                {[
-                  'dense',
-                  ...acts.map((s) => s.toLowerCase()),
-                  'add',
-                  'mul',
-                  'norm',
-                  'softmax',
-                  'square',
-                  'neg',
-                  'exp',
-                  'log',
-                ].map((x) => (
-                  <option key={x}>{x}</option>
-                ))}
-              </select>
-              <select aria-label="Source" value={a} onChange={(e) => setA(e.target.value)}>
-                {refs.map((x, i) => (
-                  <option key={i}>{x}</option>
-                ))}
-              </select>
-              {op === 'dense' && (
-                <Numeric label="New width" min={1} max={4096} step={1} value={width} set={setWidth} />
-              )}
-              {(op === 'add' || op === 'mul') && (
-                <select aria-label="Second source" value={b} onChange={(e) => setB(e.target.value)}>
-                  {refs.map((x, i) => (
-                    <option key={i}>{x}</option>
-                  ))}
-                </select>
-              )}
-              <button onClick={insert}>
-                <Plus /> Add
-              </button>
-              <button
-                className="icon"
-                title="Clear graph"
-                onClick={() => {
-                  set({ ...c, graph: '' })
-                  setA('x')
-                  setB('x')
-                }}
-              >
-                <Trash2 />
-              </button>
-            </div>
-            <textarea
-              className="editor"
-              spellCheck={false}
-              aria-label="Model graph"
-              value={c.graph}
-              onChange={(e) => {
-                set({ ...c, model: 'Custom', graph: e.target.value })
-                setA('x')
-                setB('x')
-              }}
-            />
-            <p>
-              Choose Custom or edit this program. Each line names a tensor. Combine earlier tensors with
-              add or mul to make branches. Finish with out = dense(source, 1).
-            </p>
+            {tab === 'Precision' && (
+              <>
+                <h4>Precision & execution</h4>
+                {group([
+                  'backend',
+                  'precision',
+                  'probeFormat',
+                  ...(c.precision === 'FP64' ? [] : (['actFormat', 'gradFormat'] as Field[])),
+                ])}
+                <div className="precision-summary">
+                  <b>{c.precision}</b>
+                  <p>{precisionInfo(c.precision)}</p>
+                </div>
+                <p>
+                  Auto benchmarks eligible GPU jobs and runs unsupported graphs in WASM. Set the device
+                  explicitly for comparisons.
+                </p>
+                <p>
+                  FP64 runs on the CPU. Other profiles use FP32 arithmetic. Low precision simulates
+                  rounding on parameter storage, after activation or during backpropagation. INT8 uses a
+                  fixed ±1 range. FP8 saturates at the format limit. Probes use the smooth objective.
+                </p>
+              </>
+            )}
+            {tab === 'Recording' && (
+              <>
+                <h4>History & measurements</h4>
+                {group(['record', 'valid', 'probe', 'probeSize', 'iters'])}
+                <p>
+                  Use 0 for full probe samples or 0 for Hessian frequency to disable it. Full stores
+                  every parameter and optimizer state up to 256 MB. Auto can use periodic checkpoints.
+                  Inspected tensors are recomputed from the nearest state.
+                </p>
+                <p>
+                  For GPU training, FP32 curvature probes use WebGPU when they fit the memory budget.
+                  Select FP64 probe arithmetic for a WASM reference.
+                </p>
+              </>
+            )}
+            {tab === 'Graph builder' && (
+              <>
+                <h4>
+                  Graph builder{' '}
+                  <Hint text="Append operations to the model. The output is a single logit." />
+                </h4>
+                {group(['model', 'activation', 'width', 'depth'])}
+                <div className="builder">
+                  <select aria-label="Operation" value={op} onChange={(e) => setOp(e.target.value)}>
+                    {[
+                      'dense',
+                      ...acts.map((s) => s.toLowerCase()),
+                      'add',
+                      'mul',
+                      'norm',
+                      'softmax',
+                      'square',
+                      'neg',
+                      'exp',
+                      'log',
+                    ].map((x) => (
+                      <option key={x}>{x}</option>
+                    ))}
+                  </select>
+                  <select aria-label="Source" value={a} onChange={(e) => setA(e.target.value)}>
+                    {refs.map((x, i) => (
+                      <option key={i}>{x}</option>
+                    ))}
+                  </select>
+                  {op === 'dense' && (
+                    <Numeric
+                      label="New width"
+                      min={1}
+                      max={4096}
+                      step={1}
+                      value={width}
+                      set={setWidth}
+                    />
+                  )}
+                  {(op === 'add' || op === 'mul') && (
+                    <select aria-label="Second source" value={b} onChange={(e) => setB(e.target.value)}>
+                      {refs.map((x, i) => (
+                        <option key={i}>{x}</option>
+                      ))}
+                    </select>
+                  )}
+                  <button onClick={insert}>
+                    <Plus /> Add
+                  </button>
+                  <button
+                    className="icon"
+                    title="Clear graph"
+                    onClick={() => {
+                      set({ ...c, graph: '' })
+                      setA('x')
+                      setB('x')
+                    }}
+                  >
+                    <Trash2 />
+                  </button>
+                </div>
+                <textarea
+                  className="editor"
+                  spellCheck={false}
+                  aria-label="Model graph"
+                  value={c.graph}
+                  onChange={(e) => {
+                    set({ ...c, model: 'Custom', graph: e.target.value })
+                    setA('x')
+                    setB('x')
+                  }}
+                />
+                <p>
+                  Choose Custom or edit this program. Each line names a tensor. Combine earlier tensors
+                  with add or mul to make branches. Finish with out = dense(source, 1).
+                </p>
+              </>
+            )}
           </>
         )}
       </div>
@@ -450,7 +525,7 @@ export function Controls({
             <Database />
             Dataset
             <span className="spacer" />
-            <button className="link" onClick={() => open('settings')}>
+            <button className="link" onClick={() => open('Data')}>
               {c.size.toLocaleString()} samples
               <ChevronDown size={13} />
             </button>
@@ -479,7 +554,7 @@ export function Controls({
             {f('activation')}
           </div>
           {c.model === 'Custom' ? (
-            <button className="fullwidth" onClick={() => open('settings')}>
+            <button className="fullwidth" onClick={() => open('Graph builder')}>
               <Braces /> Edit graph
             </button>
           ) : (
@@ -510,10 +585,15 @@ export function Controls({
             <SlidersHorizontal />
             Runtime
           </div>
-          <div className="two">
+          <div className={'two ' + (c.precision.length > 9 ? 'wide-precision' : '')}>
             {f('precision')}
             {f('seed')}
           </div>
+          {c.precision !== 'FP32' && (
+            <button className="profile-info" onClick={() => open('Precision')}>
+              {precisionInfo(c.precision)}
+            </button>
+          )}
           <button className="advanced" onClick={() => open('settings')}>
             <Settings2 />
             Advanced settings

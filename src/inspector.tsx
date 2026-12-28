@@ -1,3 +1,6 @@
+import { symbolFor, spectrum } from './observables'
+import type { Metric } from './metrics'
+import { ChartNoAxesCombined } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Graph as Layout, layout } from '@dagrejs/dagre'
 import { type Graph, type Tensor, ops } from './graph'
@@ -157,12 +160,14 @@ function Details({
   view,
   g,
   select,
+  track,
 }: {
   node: Tensor
   run: Run
   view: View
   g: Graph
   select: (i: number) => void
+  track: (m: Metric) => void
 }) {
   const [mode, set] = useState('Value'),
     [index, pick] = useState(0),
@@ -170,10 +175,27 @@ function Details({
     [table, setTable] = useState(false)
   const data: Record<string, Floats> = { Value: view.v, Gradient: view.g }
   const [exporting, setExporting] = useState(false)
+  if (view.master) data['Master weight'] = view.master
   if (view.m && ['SGD', 'AdamW', 'Custom'].includes(run.c.optimizer)) data['Momentum'] = view.m
   if (view.s && ['AdamW', 'RMSProp', 'AdaGrad'].includes(run.c.optimizer)) data['Second moment'] = view.s
   for (const edge of view.edges) data['Via #' + edge.id + ' · ' + (edge.side + 1)] = edge.value
   const arr = data[mode] ?? view.v
+  const symbol = symbolFor(node)
+  const edge = mode.match(/Via #(\d+) · (\d+)/)
+  const expr = edge
+    ? 'edge(' + symbol + ', ' + edge[1] + ', ' + (+edge[2] - 1) + ')'
+    : mode === 'Value'
+      ? symbol
+      : (mode === 'Gradient'
+          ? 'grad'
+          : mode === 'Momentum'
+            ? 'momentum'
+            : mode === 'Master weight'
+              ? 'master'
+              : 'second') +
+        '(' +
+        symbol +
+        ')'
   const desc = useMemo(() => stats(arr), [arr])
   const hist = useMemo(() => {
     const buckets = Array<number>(32).fill(0),
@@ -298,6 +320,37 @@ function Details({
         Row {row} · column {col}
         {node.op !== 1 && node.op !== 19 ? ' · ' + line + ' example #' + view.ids[example] : ''}
       </p>
+      <div className="track-tools">
+        <button
+          className="link"
+          onClick={() =>
+            track({
+              name: node.name + ' · ' + mode + ' [' + idx + ']',
+              expr: 'at(' + expr + ', ' + idx + ')',
+            })
+          }
+        >
+          <ChartNoAxesCombined />
+          Track entry
+        </button>
+        <button
+          className="link"
+          onClick={() => track({ name: node.name + ' · ' + mode + ' norm', expr: 'norm(' + expr + ')' })}
+        >
+          Track norm
+        </button>
+        <button
+          className="link"
+          onClick={() =>
+            track({
+              name: node.name + ' · ' + mode + ' distribution',
+              expr: 'distribution(' + expr + ')',
+            })
+          }
+        >
+          Distribution
+        </button>
+      </div>
       {pinned && (
         <p className="pin">
           Δ vs step {pinned.t} <b>{fmt(arr[idx] - pinned.data[idx], 7)}</b>
@@ -319,6 +372,7 @@ function Details({
           <small>{fmt(desc[5])}</small>
         </span>
       </details>
+      {node.cols > 1 && arr.length / node.cols > 1 && <Spectrum a={arr} cols={node.cols} />}
       <div className="stats">
         {['Mean', 'Std dev', 'RMS', 'L2 norm', 'Min', 'Max', 'Zeros'].map((label, i) => (
           <div key={i}>
@@ -377,6 +431,7 @@ export function Inspector({
   step,
   node,
   select,
+  track,
   view,
   open,
 }: {
@@ -385,6 +440,7 @@ export function Inspector({
   step: number
   node: number
   select: (i: number) => void
+  track: (m: Metric) => void
   view?: View
   open: () => void
 }) {
@@ -536,12 +592,59 @@ export function Inspector({
           </select>
           {view?.node === focus.id && view.t !== step && <small>Evaluating step {step}…</small>}
           {view?.node === focus.id ? (
-            <Details key={focus.id} node={focus} run={run} g={graph} view={view} select={select} />
+            <Details
+              key={focus.id}
+              node={focus}
+              run={run}
+              g={graph}
+              view={view}
+              select={select}
+              track={track}
+            />
           ) : (
             <p>Evaluating step {step}…</p>
           )}
         </div>
       </div>
     </div>
+  )
+}
+
+function Spectrum({ a, cols }: { a: Floats; cols: number }) {
+  const [open, toggle] = useState(false)
+  const result = useMemo(() => {
+    if (!open) return
+    // Keep expensive spectra in the dedicated trace worker.
+    const n = Math.min(a.length / cols, cols)
+    if (a.length * n > 1e6 || n > 256) return 'Use a singular_values formula in Metrics for this matrix.'
+    return spectrum(a, cols)
+  }, [a, cols, open])
+  return (
+    <details className="hist" onToggle={(e) => toggle(e.currentTarget.open)}>
+      <summary>Singular values</summary>
+      {typeof result === 'string' ? (
+        <p>{result}</p>
+      ) : (
+        result && (
+          <>
+            <div>
+              {Array.from(result, (v, i) => (
+                <i
+                  key={i}
+                  style={{ height: (100 * v) / (result[0] || 1) + '%' }}
+                  title={'σ' + (i + 1) + ' = ' + fmt(v, 8)}
+                />
+              ))}
+            </div>
+            <span>
+              <small>σ₁ {fmt(result[0], 6)}</small>
+              <small>
+                σ{result.length} {fmt(result.at(-1), 6)}
+              </small>
+            </span>
+          </>
+        )
+      )}
+    </details>
   )
 }

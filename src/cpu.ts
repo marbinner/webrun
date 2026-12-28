@@ -1,0 +1,73 @@
+import { machine, interval, type State, type Row } from './engine'
+import { profile, valid, type Profile, type Task } from './execution'
+type Send = (message: unknown, transfer: Transferable[]) => void
+export async function cpu(
+  { id, c, keep }: Task,
+  sweep: boolean,
+  send: Send,
+  yieldUI: () => Promise<void>,
+  reason: string,
+  threads: number,
+  start?: State,
+  calibration?: Profile['calibration'],
+  stopping = () => false,
+) {
+  const now = performance.now()
+  const eng = await machine(c)
+  if (start) eng.load(start)
+  const stride = interval(c, eng.graph),
+    t0 = start?.t ?? 0
+  const stats = profile(eng.graph, 1, threads, reason, calibration)
+  stats.setup = performance.now() - now
+  let last = now,
+    rows: Row[] = [],
+    states: State[] = [],
+    stalled = 0
+  const path = c.precision === 'FP64' ? 'WASM · FP64' : 'WASM'
+  for (let t = t0; t <= c.steps; t++) {
+    const cancelled = stopping() && t < c.steps
+    let phase = performance.now()
+    if (
+      sweep
+        ? keep && (t === t0 || t === c.steps)
+        : cancelled || t === t0 || t === c.steps || t % stride === 0
+    )
+      states.push(eng.state(t))
+    stats.record += performance.now() - phase
+    phase = performance.now()
+    const row = eng.row(t, stalled)
+    stats.train += performance.now() - phase
+    if (valid(row)) await eng.extra(row, false, stats, cancelled)
+    phase = performance.now()
+    rows.push(row)
+    const divergent = !valid(row),
+      done = divergent || cancelled || t === c.steps
+    if (!done) stalled = eng.update(t)
+    stats.train += performance.now() - phase
+    stats.wall = performance.now() - now
+    if (done || performance.now() - last > 50 || (!sweep && t === t0)) {
+      if (done || !sweep) {
+        send(
+          {
+            type: 'progress',
+            profile: stats,
+            id,
+            rows,
+            states,
+            path,
+            done,
+            cancelled,
+            divergent,
+            ms: performance.now() - now,
+          },
+          states.map((s) => s.buf.buffer as ArrayBuffer),
+        )
+        rows = []
+        states = []
+      }
+      await yieldUI()
+      last = performance.now()
+    }
+    if (done) break
+  }
+}

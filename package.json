@@ -9,12 +9,14 @@
     "build": "npm run wasm && tsc --noEmit && vite build && node scripts/notices.mjs",
     "deploy": "npm run build && bash scripts/pages.sh",
     "preview": "vite preview",
-    "test": "cargo test --manifest-path engine/Cargo.toml && npm run build && node tests/browser.mjs"
+    "benchmark": "npm run build && node tests/benchmark.mjs",
+    "test": "cargo test --manifest-path engine/Cargo.toml && npm run build && node tests/reference.mjs && node tests/engine.mjs && node tests/browser.mjs"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.5",
     "@fontsource-variable/inter": "^6.0.1",
     "@fontsource-variable/jetbrains-mono": "^6.0.1",
+    "katex": "^0.19.4",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

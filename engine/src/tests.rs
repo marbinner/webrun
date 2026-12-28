@@ -155,3 +155,45 @@ fn stored_weight_stalls_but_momentum_accumulates() {
     assert_eq!(g.m[0], [1.9, 0.]);
     assert!(g.v[0][0] < 1.);
 }
+
+#[test]
+fn stochastic_rounding_respects_neighbors_and_seed() {
+    let x = 1.0 + 0.25 / 128.;
+    let mut up = 0;
+    for i in 0..65536 {
+        let z = crate::number::stochastic_bf16(x, 53, 7, i);
+        assert!(z == 1.0 || z == 1.0 + 1. / 128.);
+        assert_eq!(z, crate::number::stochastic_bf16(x, 53, 7, i));
+        assert_eq!(-z, crate::number::stochastic_bf16(-x, 53, 7, i));
+        if z > 1.0 {
+            up += 1
+        }
+    }
+    assert!((up as f64 / 65536.0 - 0.25).abs() < 0.01);
+}
+
+#[test]
+fn master_accumulates_sub_ulp_updates() {
+    let mut g = Graph::<f32> {
+        master_weights: true,
+        ..Default::default()
+    };
+    g.add(
+        Node {
+            op: PARAM,
+            a: 0,
+            b: 0,
+            rows: 1,
+            cols: 1,
+        },
+        1,
+    );
+    g.v[0][0] = 1.0;
+    g.round_weights(1);
+    g.g[0][0] = 1.;
+    assert_eq!(g.update(0, 0.001, 0., 0., 1, 1), 1.);
+    assert_eq!(g.master[0][0], 0.999);
+    assert_eq!(g.v[0][0], 1.);
+    assert_eq!(g.update(0, 0.001, 0., 0., 2, 1), 0.);
+    assert_eq!(g.v[0][0], 1. - 1. / 256.);
+}

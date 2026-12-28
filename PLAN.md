@@ -1,7 +1,10 @@
 # Webrun design plan
 
-**Status** — The first working release includes browser training, sweeps,
-curvature probes and a tensor inspector. See the [README](README.md) for
+**Status** — The core includes browser training, sweeps, checkpoint
+continuation, a mathematical run reference, configurable panels, tensor
+observables, mixed weight storage and WebGPU curvature probes. The
+[validation notes](docs/validation.md) track reference checks, limitations
+and performance experiments. See the [README](README.md) for
 current capabilities and limitations. This document records the longer-term
 design, including proposed scheduling policies, benchmarks and milestones.
 

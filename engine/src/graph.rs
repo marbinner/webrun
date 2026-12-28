@@ -1,4 +1,4 @@
-use crate::number::{quantize, Real};
+use crate::number::{quantize, stochastic_bf16, Real};
 // Numeric ABI shared with src/graph.ts. A tensor is [batch, rows, cols] or a
 // parameter [rows,cols]. Matmul shares the right matrix across all examples.
 pub const INPUT: u32 = 0;
@@ -51,6 +51,11 @@ pub struct Graph<T> {
     pub g: Vec<Vec<T>>,
     pub m: Vec<Vec<T>>,
     pub s: Vec<Vec<T>>,
+    pub master: Vec<Vec<T>>,
+    pub master_weights: bool,
+    pub stochastic: bool,
+    pub seed: u32,
+    pub capture_delta: bool,
     pub edge: Vec<T>,
     pub act_format: u32,
     pub grad_format: u32,
@@ -63,6 +68,8 @@ impl<T: Real> Graph<T> {
         self.g.push(vec![T::default(); n]);
         self.m.push(vec![T::default(); p]);
         self.s.push(vec![T::default(); p]);
+        self.master
+            .push(vec![T::default(); if self.master_weights { p } else { 0 }]);
         self.nodes.push(node);
     }
     pub fn run(&mut self, n: usize, end: usize, back: bool) -> T {
@@ -136,6 +143,9 @@ impl<T: Real> Graph<T> {
         }
         for (i, node) in self.nodes.iter().enumerate() {
             if node.op == PARAM {
+                if self.master_weights {
+                    self.master[i].copy_from_slice(&self.v[i]);
+                }
                 for x in &mut self.v[i] {
                     *x = T::n(quantize(x.val() as f32, format) as f64);
                 }
@@ -157,39 +167,61 @@ impl<T: Real> Graph<T> {
         let correct2 = one - T::n(0.999_f64.powi(step));
         let mut stalled = 0;
         let mut proposed = 0;
+        let mut index = 0;
         for (i, node) in self.nodes.iter().enumerate() {
             if node.op != PARAM {
                 continue;
             }
             let (w, g, m, s) = (&mut self.v[i], &self.g[i], &mut self.m[i], &mut self.s[i]);
             for j in 0..w.len() {
+                let base = if self.master_weights {
+                    self.master[i][j]
+                } else {
+                    w[j]
+                };
                 let grad = g[j];
                 let delta = match opt {
                     0 => {
-                        m[j] = b * m[j] + grad + wd * w[j];
+                        m[j] = b * m[j] + grad + wd * base;
                         lr * m[j]
                     }
                     1 => {
                         m[j] = b * m[j] + (one - b) * grad;
                         s[j] = T::n(0.999) * s[j] + T::n(0.001) * grad * grad;
                         lr * ((m[j] / correct1) / ((s[j] / correct2).sqrt() + T::n(1e-8))
-                            + wd * w[j])
+                            + wd * base)
                     }
                     2 => {
-                        s[j] = b * s[j] + (one - b) * grad * grad;
-                        lr * (grad / (s[j].sqrt() + T::n(1e-8)) + wd * w[j])
+                        let d = grad + wd * base;
+                        s[j] = b * s[j] + (one - b) * d * d;
+                        lr * d / (s[j].sqrt() + T::n(1e-8))
                     }
+                    3 => {
+                        let d = grad + wd * base;
+                        s[j] += d * d;
+                        lr * d / (s[j].sqrt() + T::n(1e-8))
+                    }
+                    // Custom arithmetic is evaluated by the expression interpreter into s.
                     _ => {
-                        s[j] += grad * grad;
-                        lr * (grad / (s[j].sqrt() + T::n(1e-8)) + wd * w[j])
+                        m[j] = b * m[j] + grad;
+                        std::mem::take(&mut s[j])
                     }
                 };
-                let next = w[j] - delta;
+                if self.capture_delta {
+                    self.edge.push(-delta);
+                }
+                let next = base - delta;
+                if self.master_weights {
+                    self.master[i][j] = next;
+                }
                 let stored = if format == 0 {
                     next
+                } else if self.stochastic {
+                    T::n(stochastic_bf16(next.val() as f32, self.seed, step as u32, index) as f64)
                 } else {
                     T::n(quantize(next.val() as f32, format) as f64)
                 };
+                index += 1;
                 if delta.val() != 0. {
                     proposed += 1;
                     if stored.val() == w[j].val() {
@@ -199,6 +231,7 @@ impl<T: Real> Graph<T> {
                 w[j] = stored;
             }
         }
+        self.capture_delta = false;
         stalled as f64 / proposed.max(1) as f64
     }
 }

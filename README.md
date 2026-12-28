@@ -1,6 +1,6 @@
 # Webrun
 
-[Open Webrun](https://marbinner.github.io/webrun/) · [Pilot results](benchmarks/pilot.csv) · [Design plan](PLAN.md)
+[Open Webrun](https://marbinner.github.io/webrun/) · [Numerical checks and benchmarks](docs/validation.md) · [Design plan](PLAN.md)
 
 Webrun is a neural network playground for comparing short training runs and
 inspecting the steps where they differ. Training, validation, curvature
@@ -17,7 +17,7 @@ files, including the fonts, worker and WebAssembly module.
    same parameters and optimizer state.
 2. **Sweeps** opens with a 24-run comparison of learning rates, widths and
    seeds. Start **Quick**, click a heatmap cell and compare the trajectories.
-   Choose **Replay** on a row to train that configuration with history.
+   Choose **Open** on a saved trial or **Replay** on a metrics-only trial.
 3. In **Graph**, select a weight or intermediate tensor. Switch from
    **Value** to **Gradient**, inspect an individual entry or pin it and scrub
    forward. A shared tensor also offers the gradient contribution from each
@@ -25,23 +25,79 @@ files, including the fonts, worker and WebAssembly module.
 4. To compare storage precision, choose **Pilot** in Sweeps. Select **Paired
    Δ loss** for the difference in validation loss between simulated BF16 and
    FP32 with every other setting held fixed. Positive values favor FP32.
+5. In **Graph**, choose **Track entry**, **Track norm** or **Distribution**.
+   [Metrics](docs/metrics.png) plots these observables over time. Choose **Add
+   metric** for custom formulas, then compare two runs by overlay or difference.
+6. [Performance](docs/performance.png) breaks down the time spent on training,
+   validation, recording and curvature. Benchmark the draft or a preset with
+   probes on and off, without adding runs to History.
 
-The latest sweep is saved incrementally in IndexedDB when available. Restore
-it in Sweeps after a reload and continue unfinished trials. Starting a new
-sweep replaces the saved one. Recent individual runs are held in memory.
-Export measurements to CSV and save the experiment or sweep JSON for reuse.
-Share links contain the draft configuration in the URL fragment. Opening a
-link loads the draft and waits for **Run training** to launch it.
+## Inspect, arrange and continue a run
+
+Open **Σ Run setup** from any tab. The [mathematical view](docs/setup.png)
+separates the active run, its comparison and the draft. Expand the model for
+every tensor equation and shape. On desktop, **Pin setup** replaces the controls
+with a [live reference beside the charts](docs/pinned.png). The pin icon restores the controls.
+In Sweeps, each row has its own Σ button. Export the setup to get a versioned
+`webrun.training/v1` JSON description of every phase. Update intervals include
+the start step and exclude the stop step. This record contains the configuration
+and backend for each interval. The experiment editor and share links use a
+single draft configuration.
+
+Scroll the Playground for validation accuracy, parameter norm, learning rate,
+relative gradient norm, stalled updates and Lanczos residuals. Drag the grip
+on a chart, or focus it and use the arrow keys to reorder. The chevron folds a
+panel and the diagonal arrows enlarge it. **Reset layout** is below the charts.
+Playground and Metrics layouts and pinned formulas persist on this device.
+
+**Train more** adds updates to the selected run from its final checkpoint, even
+when the timeline is showing an earlier point. Weights, optimizer buffers,
+master weights, batch position and stochastic rounding continue on the same
+backend. The step cap is 10,000. Added steps use a constant rate that defaults
+to the last applied value, subject to the supported minimum of 1e-8. Edit the
+rate in the dialog if needed. Past schedules are preserved. **Stop** on an
+individual run finishes the current chunk and saves a resumable checkpoint.
+Use **Fork** to branch from a different point.
+
+When IndexedDB is available, **History → Restore last run** opens the latest
+user-trained run with its measurements and phase checkpoints after a reload.
+The automatic opening demo leaves that save intact. Other recent runs stay in
+memory. The last sweep is saved separately and incrementally. Starting a new
+sweep replaces the saved one. Sweeps retain initial and final checkpoints when
+their combined size fits 64 MB. Larger sweeps save measurements and offer
+replay for inspection. Restore the sweep to continue unfinished trials.
+Export measurements before clearing browser storage.
+
+## Custom observables
+
+Formulas use a bounded expression parser. Tensor IDs match Graph. Entries and
+input slots are zero-based. Evaluation uses an independent WASM worker after
+training completes or stops. Choose the sampling interval in Metrics.
+
+| Formula | Measurement |
+| --- | --- |
+| `norm(grad(W1)) / norm(W1)` | Relative gradient for the first weight matrix |
+| `cosine(grad(W1), momentum(W1))` | Gradient alignment with stored momentum |
+| `distribution(grad(T6))` | 10th, 50th and 90th percentiles, or medians for comparison |
+| `norm(samplegrad(W1, 0))` | First example's gradient before batch averaging |
+| `max(singular_values(W1))` | Largest singular value for a small matrix |
+| `fraction(abs(update(W1)) < ulp(W1))` | Fraction of proposals below one unit of storage precision |
+| `at(stored_update(W1), 0)` | First coordinate's change after rounding |
+
+Update formulas preview one update at the selected state, including at the
+endpoint. Singular values use a bounded Jacobi iteration on small matrices.
+The formula reference in the editor lists available operations and inputs.
 
 ## The size and precision study
 
 | Preset | Runs | What varies |
 | --- | ---: | --- |
 | Quick | 24 | 3 widths × 4 learning rates × 2 seeds on moons |
+| Compare precision | 40 | 2 widths × 2 rates × 2 seeds × 5 storage profiles on moons |
 | Pilot | 48 | 3 datasets × 2 widths × 2 depths × 2 rates × 2 formats |
 | Full | 2,304 | 3 datasets × 4 widths × 2 depths × 6 rates × 2 momenta × 4 seeds × 2 formats |
 
-All three presets train tanh MLPs with SGD for 250 updates on batches of 64.
+All four presets train tanh MLPs with SGD for 250 updates on batches of 64.
 Pilot and Full use moons, circles and spirals. Pilot uses widths 8 and 256,
 depths 2 and 4, learning rates 0.001 and 1, zero momentum and training seed 1.
 Data seed 17 fixes 512 training and 512 validation examples per task.
@@ -49,8 +105,12 @@ Full can take hours with curvature enabled. **Reuse completed runs** carries
 matching trials forward from the current sweep. Turn off **Estimate curvature**
 to prioritize throughput when comparing many runs.
 
-The [pilot CSV](benchmarks/pilot.csv) contains final measurements from
-Chrome 159 on Linux with WebGPU and an Intel Meteor Lake GPU. The model used
+See the [40-run precision study](docs/validation.md#weight-storage-experiment)
+for the effect of FP32 master weights and stochastic rounding.
+
+The [original pilot CSV](benchmarks/pilot.csv) contains measurements from
+Chrome 159 on Linux with WebGPU and an Intel Meteor Lake GPU before GPU
+curvature was added. The model used
 FP32 arithmetic in both arms. Only the storage of weights and biases changed.
 
 | Learning rate | FP32 stalled updates | Simulated BF16 stalled updates |
@@ -80,9 +140,10 @@ to estimate total wall time.
   norm includes its bias. The final point evaluates the model after all
   requested updates. Validation uses the held-out split.
 - The Hessian chart estimates the **largest algebraic eigenvalue** of the
-  mean training objective at stored weights. Rust computes Hessian-vector
-  products by differentiating the reverse pass. Lanczos produces the estimate
-  and a residual. Probes exclude optimizer rules and rounding and use a
+  mean training objective at stored weights. Rust or WebGPU computes
+  Hessian-vector products by differentiating the reverse pass. Lanczos
+  produces a small tridiagonal matrix. WASM computes the largest Ritz
+  value and its residual. Probes exclude optimizer rules and rounding and use a
   fixed prefix of the training set, or all examples with probe size 0.
   Connecting lines interpolate between measurements. Set the probe interval
   to 0 to disable them.
@@ -90,7 +151,7 @@ to estimate total wall time.
   the stored weight unchanged on the preceding update.
 - Full recording saves parameters and optimizer state every step, up to
   256 MB per run. Auto, Checkpoints and Replay trade storage for recomputation.
-  Sweeps keep metric histories. The inspector recomputes intermediate tensors
+  The inspector recomputes intermediate tensors
   and adjoints from the nearest saved state in WASM. For WebGPU runs it labels
   the reconstruction and reports loss drift. Floating-point results can differ
   between devices, especially when replaying multiple steps.
@@ -124,14 +185,20 @@ estimates memory before dispatch.
   FP8 E4M3, FP8 E5M2 and INT8 simulate rounding with FP32 arithmetic.
   These settings measure numerical effects, with no native low-precision
   speedup implied. FP8 uses unit scale and saturation. INT8 uses a fixed
-  range of ±1. Activation and backward-signal rounding can be set separately.
+  range of ±1. Optional FP32 master weights accumulate updates for BF16,
+  FP16 and both FP8 formats. Stochastic BF16 uses a reproducible random
+  stream indexed by seed, step and parameter coordinate after initialization.
+  Activation and backward-signal rounding can be set separately.
 - **Execution** uses a [Rust autodiff engine](engine/src/graph.rs) compiled
   to WASM and [WebGPU kernels](src/train.wgsl) managed by a TypeScript
-  worker. Auto favors WASM for tiny individual runs. It batches compatible
-  dense models on WebGPU with FP32 or simulated BF16 weights, standard losses,
-  SGD or AdamW and tanh, ReLU, sigmoid or identity activations. Other graphs,
-  validation and curvature use WASM. Choose a specific device in Advanced
-  settings to test a backend explicitly.
+  worker. Auto uses WASM for tiny individual runs. It times disposable
+  warm steps for eligible batches and models within a calibration budget.
+  CPU sweeps use up to four workers. GPU sweeps batch up to 32 compatible
+  dense models with FP32 or any BF16 weight profile, standard losses, SGD
+  or AdamW and tanh, ReLU, sigmoid or identity activations. Eligible probes
+  use the GPU. Other graphs, validation, FP64 probes and probes exceeding
+  the GPU workspace budget use WASM. Select a device in Advanced settings
+  to test a backend explicitly.
 
 ## Develop locally
 
@@ -155,8 +222,10 @@ npm run preview
 
 ## Verify and publish
 
-`npm test` runs Rust numerical tests, builds the app and exercises the
-production site with Playwright. Set `CHROME_BIN` to a Chrome or Chromium
+`npm test` runs Rust numerical tests, builds the app, checks the WASM module
+against PyTorch fixtures and exercises the production site with Playwright.
+See [validation notes](docs/validation.md) for tolerances, a known FP32
+RMSProp phase difference and reproducible benchmarks. Set `CHROME_BIN` to a Chrome or Chromium
 executable if it is outside the detected locations. The suite compares
 WebGPU against WASM when a GPU adapter is available.
 

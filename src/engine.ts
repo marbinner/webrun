@@ -1,4 +1,16 @@
-import { type Config, formats, data, rng, batchIDs, optims, lrAt, type Point } from './config'
+import type { Profile } from './execution'
+import {
+  type Config,
+  formats,
+  master,
+  storageFormat,
+  data,
+  rng,
+  batchIDs,
+  optims,
+  lrAt,
+  type Point,
+} from './config'
 import { type Graph, type Tensor, compile, customUpdate } from './graph'
 interface Wasm {
   memory: WebAssembly.Memory
@@ -6,6 +18,10 @@ interface Wasm {
   node(op: number, a: number, b: number, rows: number, cols: number, n: number): void
   ptr(i: number, kind: number): number
   run(n: number, end: number, back: number): number
+  precision(mode: number, seed: number): void
+  scratch(n: number): number
+  ritz(n: number): number
+  capture(enabled: number): number
   step(opt: number, lr: number, beta: number, decay: number, t: number, fmt: number): number
   round_weights(fmt: number): void
   sumsq(i: number, kind: number, n: number): number
@@ -27,6 +43,7 @@ export type Row = {
   lambda?: number
   residual?: number
   iters?: number
+  probePath?: string
 }
 export type View = {
   t: number
@@ -37,6 +54,7 @@ export type View = {
   node: number
   v: Floats
   g: Floats
+  master?: Floats
   operands?: Floats[]
   m?: Floats
   s?: Floats
@@ -55,7 +73,7 @@ export async function machine(c: Config) {
 }
 export function init(c: Config, graph: Graph) {
   const V = c.precision === 'FP64' ? Float64Array : Float32Array
-  const buf = new V(graph.count * 3),
+  const buf = new V(graph.count * (master(c.precision) ? 4 : 3)),
     random = rng(c.seed)
   for (const p of graph.params) {
     if (p.name.startsWith('b')) continue
@@ -85,6 +103,7 @@ export class Machine {
   test: Point[]
   Array: typeof Float32Array | typeof Float64Array
   format: number
+  kinds: number[]
   custom?: ReturnType<typeof customUpdate>
   probeEngine?: Machine
   constructor(
@@ -93,11 +112,13 @@ export class Machine {
   ) {
     this.graph = compile(c)
     this.Array = c.precision === 'FP64' ? Float64Array : Float32Array
-    this.format = Math.max(0, formats.slice(0, -1).indexOf(c.precision))
+    this.format = storageFormat(c.precision)
+    this.kinds = master(c.precision) ? [0, 2, 3, 4] : [0, 2, 3]
     this.train = data(c)
     this.test = data(c, true)
     if (c.optimizer === 'Custom') this.custom = customUpdate(c.update)
     w.reset(+(this.Array === Float64Array), formats.indexOf(c.actFormat), formats.indexOf(c.gradFormat))
+    w.precision(master(c.precision) ? 1 : c.precision === 'BF16 stochastic' ? 2 : 0, c.seed)
     for (const p of this.graph.nodes)
       w.node(p.op, p.from[0] ?? 0, p.from[1] ?? 0, p.rows, p.cols, Math.max(512, c.size))
     this.load(init(c, this.graph))
@@ -112,17 +133,21 @@ export class Machine {
   }
   state(t: number): State {
     const count = this.graph.count,
-      buf = new this.Array(count * 3)
+      buf = new this.Array(count * this.kinds.length)
     for (const p of this.graph.params) {
-      for (const [k, kind] of [0, 2, 3].entries()) buf.set(this.view(p, kind), p.offset + k * count)
+      for (const [k, kind] of this.kinds.entries()) buf.set(this.view(p, kind), p.offset + k * count)
     }
     return { t, buf }
   }
   load({ buf }: State) {
     const count = this.graph.count
-    if (buf.length !== 3 * count) throw Error('Incompatible checkpoint')
+    if (
+      buf.length !== this.kinds.length * count &&
+      !(this.kinds.length === 3 && buf.length === 4 * count)
+    )
+      throw Error('Incompatible checkpoint')
     for (const p of this.graph.params) {
-      for (const [k, kind] of [0, 2, 3].entries()) {
+      for (const [k, kind] of this.kinds.entries()) {
         let start = p.offset + k * count
         this.view(p, kind).set(buf.subarray(start, start + p.rows * p.cols))
       }
@@ -149,11 +174,10 @@ export class Machine {
       lr = lrAt(c, t)
     if (!this.custom)
       return this.w.step(optims.indexOf(c.optimizer), lr, c.momentum, c.decay, t + 1, this.format)
-    let same = 0,
-      total = 0
+
     const args = { w: 0, m: 0, g: 0, beta: c.momentum, t, decay: c.decay, lr }
     for (const p of this.graph.params) {
-      const w = this.view(p),
+      const w = this.view(p, master(c.precision) ? 4 : 0),
         g = this.view(p, 1),
         m = this.view(p, 2),
         s = this.view(p, 3)
@@ -161,21 +185,10 @@ export class Machine {
         args.w = w[i]
         args.g = g[i]
         args.m = m[i]
-        const delta = this.custom(args)
-        s[i] = delta === 0 ? NaN : w[i]
-        m[i] = args.beta * m[i] + g[i]
-        w[i] -= delta
-        if (delta !== 0) total++
+        s[i] = this.custom(args)
       }
     }
-    this.w.round_weights(this.format)
-    for (const p of this.graph.params) {
-      const w = this.view(p),
-        previous = this.view(p, 3)
-      for (let i = 0; i < w.length; i++) if (previous[i] === w[i]) same++
-      previous.fill(0)
-    }
-    return same / Math.max(1, total)
+    return this.w.step(4, lr, c.momentum, c.decay, t + 1, this.format)
   }
   row(t: number, stalled: number): Row {
     const loss = this.grad(t),
@@ -188,17 +201,20 @@ export class Machine {
     const grad = Math.sqrt(layers.reduce((a, b) => a + b, 0))
     return { t, loss, grad, layers: layers.map(Math.sqrt), weight: Math.sqrt(weight), stalled }
   }
-  async extra(row: Row) {
+  async extra(row: Row, skipProbe = false, stats?: Profile, final = false) {
     const { c, graph } = this
-    if (row.t % c.valid === 0 || row.t === c.steps) {
+    if (final || row.t % c.valid === 0 || row.t === c.steps) {
+      const started = performance.now()
       this.feed(this.test)
       row.val = this.w.run(c.size, graph.nodes.length - 1, 0)
       let correct = 0
       const logits = this.view(graph.nodes[graph.output], 0, c.size)
       for (let j = 0; j < c.size; j++) correct += Number(+(logits[j] > 0) === this.test[j][2])
       row.acc = correct / c.size
+      if (stats) stats.validate += performance.now() - started
     }
-    if (c.probe && (row.t % c.probe === 0 || row.t === c.steps)) {
+    if (!skipProbe && c.probe && (final || row.t % c.probe === 0 || row.t === c.steps)) {
+      const started = performance.now()
       const n = c.probeSize || c.size,
         fp64 = c.probeFormat === 'FP64' || (c.probeFormat === 'Same' && c.precision === 'FP64')
       let engine: Machine = this
@@ -215,7 +231,11 @@ export class Machine {
       engine.feed(engine.train)
       const ptr = engine.w.curvature(n, c.iters)
       const [lambda, residual, iters] = new Float64Array(engine.w.memory.buffer, ptr, 3)
-      Object.assign(row, { lambda, residual, iters })
+      if (stats) {
+        stats.probe += performance.now() - started
+        stats.probePath = 'WASM'
+      }
+      Object.assign(row, { lambda, residual, iters, probePath: 'WASM' })
     }
   }
   inspect(start: State, t: number, id: number, source: string, surface: boolean, edges: boolean): View {
@@ -270,6 +290,7 @@ export class Machine {
       if (inputs.reduce((a, b) => a + b.length, 0) <= 1e6) out.operands = inputs.map((x) => x.slice())
     }
     if (p.op === 1) {
+      if (master(c.precision)) out.master = this.view(p, 4).slice()
       out.m = this.view(p, 2).slice()
       out.s = this.view(p, 3).slice()
     }

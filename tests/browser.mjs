@@ -35,6 +35,27 @@ try {
   const done = () => p.locator('.runbar .status', { hasText: 'Completed' }).waitFor()
   await done()
   await p.locator('.field canvas').waitFor()
+  assert.equal(await p.locator('.dashboard .board-tile').count(), 10)
+  await click('Run setup')
+  await p.locator('.setup-body .katex').first().waitFor()
+  await p.locator('.setup-body summary').first().click()
+  await p.locator('.tensor-equation').last().waitFor()
+  assert.equal(await p.locator('.tensor-equation').count(), 18)
+  assert.equal(await p.locator('.katex-error').count(), 0)
+  await click('Pin setup')
+  await p.locator('.setup-dock .equation').first().waitFor()
+  await click('Unpin setup')
+  await click('Collapse Gradient norm')
+  assert.equal(await p.locator('.dashboard .collapsed').count(), 1)
+  await click('Open Gradient norm')
+  await click('Expand Loss')
+  await p.locator('.panel.enlarged').waitFor()
+  await p.keyboard.press('Escape')
+  await p.getByLabel('Move Decision boundary').dragTo(p.getByLabel('Move Loss'))
+  const firstPanel = () => p.locator('.dashboard .board-tile').first().getAttribute('data-panel')
+  assert.equal(await firstPanel(), 'objective')
+  await p.getByLabel('Move Loss').press('ArrowRight')
+  assert.equal(await firstPanel(), 'boundary')
   const canvas = p.locator('.field canvas')
   await p.waitForFunction(
     () => document.querySelector('.field canvas')?.width > 320 && !document.querySelector('.loading'),
@@ -63,15 +84,83 @@ try {
     assert.ok(Number.isFinite(weight))
     assert.equal(gradient, edge)
   }
+  await click('Track entry')
+  await click('Pin chart')
+  await p.locator('.metric-item svg[aria-label] path[stroke-width]').first().waitFor()
+  await click('Add metric')
+  await p.getByLabel('Metric formula').fill('norm(not_a_tensor)')
+  await click('Pin chart')
+  await p.getByRole('dialog').locator('.error').waitFor()
+  await click('Gradient distribution')
+  await click('Pin chart')
+  await p.getByText('P10', { exact: false }).first().waitFor()
+  const metricsReady = p.waitForEvent('download')
+  await p.getByTitle('Export metrics').click()
+  const metrics = readFileSync(await (await metricsReady).path(), 'utf8')
+    .trim()
+    .split('\n')
+  assert.equal(metrics.length, 62)
+  assert.match(metrics[0], /at\(grad\(W1\), 0\)/)
+  for (const row of metrics.slice(1)) {
+    const values = row.split(',').map(Number)
+    assert.equal(values.length, 6)
+    assert.ok(values.every(Number.isFinite))
+    assert.ok(values[4] <= values[3] && values[3] <= values[5])
+  }
+  await p.locator('.metric-item .fold').first().click()
+  assert.equal(await p.locator('.metric-grid .collapsed').count(), 1)
+  await click('Performance')
+  await click('Run benchmark')
+  await p.locator('.perf .table-wrap tbody tr').nth(1).waitFor()
+  await p.getByRole('button', { name: 'Run benchmark', exact: true }).waitFor({ timeout: 60000 })
+  assert.ok((await p.locator('.timing-row').count()) >= 5)
+  await click('Device settings')
+  await p.getByRole('dialog').getByLabel('Precision', { exact: true }).selectOption('BF16 + master')
+  await p.getByText('Accumulate updates', { exact: false }).first().waitFor()
+  await click('Close')
   await click('Playground')
   await click('Fork')
   await click('Fork & train')
   await p.getByText('Run 02', { exact: true }).first().waitFor()
   await done()
   assert.equal(await p.locator('.highlight').textContent(), 'Run 01')
+  await click('Metrics')
+  await p.getByLabel('Compare metrics').selectOption('Difference')
+  await p.locator('.metric-item svg[aria-label] path[stroke-width]').first().waitFor()
+  assert.equal(await p.locator('.metric-grid .collapsed').count(), 1)
+  await click('Open all')
   await click('History')
   assert.equal(await p.locator('.runs button').count(), 2)
   await click('Playground')
+  await click('First step')
+  await click('Train more')
+  await p.getByLabel('Additional steps').fill('0')
+  assert.ok(await p.getByRole('button', { name: 'Continue training' }).isDisabled())
+  await p.getByLabel('Additional steps').fill('9')
+  await click('Continue training')
+  await p.locator('.step-label b', { hasText: '309' }).waitFor()
+  await done()
+  await click('Run setup')
+  const setupReady = p.waitForEvent('download')
+  await p.getByTitle('Export setup JSON').click()
+  const setup = JSON.parse(readFileSync(await (await setupReady).path(), 'utf8'))
+  assert.deepEqual(
+    setup.phases.map((s) => [s.start, s.stop]),
+    [
+      [0, 1],
+      [1, 300],
+      [300, 309],
+    ],
+  )
+  await click('Close')
+  const exportRun = async () => {
+    const ready = p.waitForEvent('download')
+    await p.getByTitle('Export run CSV').click()
+    return readFileSync(await (await ready).path(), 'utf8')
+  }
+  const continued = await exportRun()
+  assert.equal(continued.match(/^2,"Completed"/gm).length, 310)
+  await click('Collapse Parameter norm')
   await click('Experiment JSON')
   const json = p.getByRole('dialog').locator('textarea')
   const config = JSON.parse(await json.inputValue())
@@ -80,6 +169,10 @@ try {
   await p.locator('.dialog-footer .error').waitFor()
   await click('Close')
   await click('Sweeps')
+  await click('Compare precision · 40 trials')
+  assert.match(await p.locator('.sweep-side .primary').textContent(), /40/)
+  await p.getByLabel('Sweep metric').selectOption('Paired Δ loss')
+  await p.getByLabel('Compare precision', { exact: true }).selectOption('BF16 + master')
   await click('Full')
   assert.match(await p.locator('.sweep-side .primary').textContent(), /2,304/)
   await p.getByTitle('Sweep JSON').click()
@@ -106,10 +199,16 @@ try {
   await click('Sweeps')
   await click('Restore 24 saved runs')
   await p.locator('.sweeps .page-head p', { hasText: '24 / 24 complete' }).waitFor()
+  await p.getByTitle('Setup for trial 1', { exact: true }).click()
+  await p.locator('.setup-body .equation').first().waitFor()
+  await click('Close')
   const replay = p.locator('.table-wrap button').first()
+  assert.match(await replay.innerText(), /Open/)
   await replay.click()
   await p.locator('.run-title', { hasText: 'Run 02' }).waitFor()
   await done()
+  assert.equal(await p.locator('.dashboard .collapsed').count(), 1)
+  await click('Open Parameter norm')
   await p.setViewportSize({ width: 375, height: 760 })
   await click('Edit experiment')
   await click('Circles')
@@ -117,6 +216,22 @@ try {
   await p.locator('.run-title', { hasText: 'Run 03' }).waitFor()
   await done()
   assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await p.locator('.mobile-nav').click()
+  await click('Metrics')
+  await p.locator('.metric-item').first().waitFor()
+  assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await p.setViewportSize({ width: 1366, height: 840 })
+  await click('History')
+  await click('Restore last run')
+  await done()
+  await click('Train more')
+  await p.getByLabel('Additional steps').fill('3')
+  await click('Continue training')
+  await done()
+  await p.locator('.step-label b', { hasText: '253' }).waitFor()
+  console.log(
+    'Metrics, precision, equations, layout, checkpoint continuation and profiler checks passed',
+  )
   console.log('Playground, graph, fork, history, sweep, persistence and mobile checks passed')
   const file = readdirSync('dist/assets').find((x) => x.startsWith('worker-'))
   const gpu = await p.evaluate(async () => !!(await navigator.gpu?.requestAdapter()))
@@ -155,7 +270,19 @@ try {
   const list = ['MLP', 'Residual', 'Linear', 'Deep linear', 'CNN', 'Transformer', 'Custom'].map(
     (model) => ({ ...tiny, model }),
   )
-  for (const precision of ['FP64', 'BF16', 'FP16', 'FP8 E4M3', 'FP8 E5M2', 'INT8'])
+  for (const precision of [
+    'FP64',
+    'BF16 + master',
+    'BF16 stochastic',
+    'FP16 + master',
+    'FP8 E4M3 + master',
+    'FP8 E5M2 + master',
+    'BF16',
+    'FP16',
+    'FP8 E4M3',
+    'FP8 E5M2',
+    'INT8',
+  ])
     list.push({ ...tiny, precision })
   list.push({
     ...tiny,
@@ -175,6 +302,78 @@ try {
     },
     { ...tiny, optimizer: 'AdaGrad', schedule: 'Linear' },
   )
+  // Compare every byte of the final weights, optimizer buffers and optional masters.
+  // Use irregular boundaries that do not coincide with validation or batch epochs.
+  await p.evaluate(
+    async ({ tiny, file, gpu }) => {
+      async function train(c, start, stop = false) {
+        const worker = new Worker(new URL('assets/' + file, location.href), { type: 'module' })
+        try {
+          return await new Promise((resolve, reject) => {
+            worker.onerror = (e) => reject(Error(e.message))
+            let end,
+              first,
+              cancelled = false
+            worker.onmessage = ({ data: d }) => {
+              if (d.type === 'error') reject(Error(d.message))
+              if (d.type === 'progress') {
+                if (stop && first == null) worker.postMessage({ type: 'stop' })
+                if (d.cancelled) cancelled = true
+                first ??= d.rows[0].t
+                if (d.states.length) end = d.states.at(-1)
+              }
+              if (d.type === 'end') {
+                if (first !== (start?.t ?? 0) || (stop ? !cancelled : end.t !== c.steps))
+                  reject(Error('Unexpected step range'))
+                resolve(end)
+              }
+            }
+            worker.postMessage({ list: [{ id: 1, c }], sweep: false, start })
+          })
+        } finally {
+          worker.terminate()
+        }
+      }
+      for (const backend of gpu ? ['WASM', 'WebGPU'] : ['WASM']) {
+        const long = {
+          ...tiny,
+          steps: 10000,
+          probe: 0,
+          valid: 51,
+          width: 35,
+          backend,
+          precision: 'BF16 + master',
+          record: 'Replay',
+        }
+        const stopped = await train(long, undefined, true)
+        const more = { ...long, steps: stopped.t + 3 }
+        const a = await train(more, stopped),
+          b = await train(more)
+        if (!a.buf.every((x, i) => x === b.buf[i])) throw Error('Stop and resume mismatch ' + backend)
+        for (const precision of ['FP32', 'BF16 + master', 'BF16 stochastic']) {
+          const c = {
+            ...tiny,
+            steps: 23,
+            lr: 0.012,
+            optimizer: 'AdamW',
+            width: 35,
+            backend,
+            precision,
+            record: 'Replay',
+          }
+          const end = await train(c)
+          const start = await train({ ...c, steps: 7 })
+          const continued = await train(c, start)
+          const expected = new Uint8Array(end.buf.buffer),
+            actual = new Uint8Array(continued.buf.buffer)
+          if (actual.length !== expected.length || !actual.every((v, i) => v === expected[i]))
+            throw Error('Checkpoint mismatch ' + backend + ' ' + precision)
+        }
+      }
+    },
+    { tiny, file, gpu },
+  )
+  console.log('Uninterrupted and resumed worker buffers match byte for byte')
   const logs = await run(list)
   for (const rows of logs) {
     assert.equal(rows.length, 13)
@@ -190,9 +389,20 @@ try {
   if (gpu) {
     const configs = []
     for (const optimizer of ['SGD', 'AdamW'])
-      for (const precision of ['FP32', 'BF16'])
+      for (const precision of ['FP32', 'BF16', 'BF16 + master', 'BF16 stochastic'])
         for (const seed of [3, 8])
-          configs.push({ ...tiny, optimizer, precision, seed, width: 11, lr: seed === 3 ? 0.03 : 0.008 })
+          configs.push({
+            ...tiny,
+            optimizer,
+            precision,
+            seed,
+            width: optimizer === 'AdamW' ? 35 : 11,
+            lr: seed === 3 ? 0.03 : 0.008,
+          })
+    for (const activation of ['Tanh', 'ReLU', 'Sigmoid', 'Identity'])
+      for (const loss of ['MSE', 'Cross-entropy'])
+        for (const seed of [2, 3])
+          configs.push({ ...tiny, seed, loss, activation, width: 19, batch: 17, depth: 3, lr: 0.004 })
     const cpu = await run(configs)
     const gpuRows = await run(configs.map((c) => ({ ...c, backend: 'WebGPU' })))
     for (let i = 0; i < cpu.length; i++)
@@ -205,6 +415,41 @@ try {
             `lane ${i}, step ${j}: ${key} CPU ${a}, GPU ${b}`,
           )
         }
+    const separate = await run([{ ...configs[0], backend: 'WebGPU' }])
+    for (let i = 0; i < configs.length; i++) {
+      for (const step of [0, 6, 12]) {
+        const a = cpu[i][step],
+          b = gpuRows[i][step]
+        assert.equal(b.probePath, 'WebGPU')
+        const eps = step && configs[i].precision !== 'FP32' ? 0.06 : 0.001
+        assert.ok(
+          Math.abs(a.lambda - b.lambda) < eps * (1 + Math.abs(a.lambda)),
+          'GPU lambda ' + [i, step, a.lambda, b.lambda, b.residual],
+        )
+      }
+    }
+    assert.deepEqual(separate[0], gpuRows[0])
+    const long = [
+      {
+        ...tiny,
+        steps: 240,
+        seed: 17,
+        optimizer: 'SGD',
+        momentum: 0.8,
+        probe: 80,
+        valid: 60,
+        lr: 0.003,
+      },
+    ]
+    const [longCPU] = await run(long)
+    const [longGPU] = await run([{ ...long[0], backend: 'WebGPU' }])
+    const [quiet] = await run([{ ...long[0], backend: 'WebGPU', probe: 0 }])
+    for (let t = 0; t < longCPU.length; t++) {
+      assert.ok(Math.abs(longGPU[t].loss - longCPU[t].loss) < 1e-4)
+      assert.equal(quiet[t].loss, longGPU[t].loss)
+      assert.deepEqual(quiet[t].layers, longGPU[t].layers)
+    }
+    console.log('GPU curvature and independent vs batched execution passed')
     console.log('Batched WebGPU and scalar WASM agree within tolerance for SGD and AdamW')
   } else {
     assert.ok(!process.env.WEBRUN_VULKAN, 'WebGPU requested, no adapter')
@@ -227,6 +472,23 @@ try {
     )
     for (const rows of large) assert.ok(Number.isFinite(rows[1].val))
     console.log('Both million-parameter WASM models completed one short step')
+  }
+  if (process.env.WEBRUN_PRECISION) {
+    await p.setViewportSize({ width: 1366, height: 840 })
+    await click('Sweeps')
+    await click('Compare precision · 40 trials')
+    await p.locator('.sweep-side .primary').click()
+    await p
+      .locator('.sweeps .page-head p', { hasText: '40 / 40 complete · 0 diverged · 0 errors' })
+      .waitFor({ timeout: 90000 })
+    await p.getByLabel('Sweep metric').selectOption('Paired Δ loss')
+    await p.getByLabel('Compare precision', { exact: true }).selectOption('BF16 + master')
+    await p.locator('.heatmap button').first().click()
+    await p.getByText('2 pairs · 0 incomplete', { exact: false }).first().waitFor()
+    const ready = p.waitForEvent('download')
+    await click('Export CSV')
+    await (await ready).saveAs(process.env.WEBRUN_PRECISION)
+    console.log('Saved precision matrix and checked paired heatmap')
   }
   if (process.env.WEBRUN_PILOT) {
     await p.setViewportSize({ width: 1366, height: 840 })

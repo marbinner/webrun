@@ -1,11 +1,11 @@
 import source from './train.wgsl?raw'
-import { type Config, data, acts, batchIDs, lrAt } from './config'
+import { type Config, master, data, acts, batchIDs, lrAt } from './config'
 import { type Graph } from './graph'
 import { type State, type Row } from './engine'
 export function compatible(c: Config) {
   return (
     ['MLP', 'Linear', 'Deep linear'].includes(c.model) &&
-    ['FP32', 'BF16'].includes(c.precision) &&
+    ['FP32', 'BF16', 'BF16 + master', 'BF16 stochastic'].includes(c.precision) &&
     c.actFormat === 'FP32' &&
     c.gradFormat === 'FP32' &&
     ['SGD', 'AdamW'].includes(c.optimizer) &&
@@ -40,8 +40,8 @@ export async function device() {
   })
   const layout = dev.createPipelineLayout({ bindGroupLayouts: [group] })
   const pipes = await Promise.all(
-    ['forward', 'backward', 'update', 'reduce'].map((entryPoint) =>
-      dev.createComputePipelineAsync({ layout, compute: { module: mod, entryPoint } }),
+    ['forward', 'backward', 'update', 'reduce', 'tileForward', 'tileBackward', 'tileUpdate'].map(
+      (entryPoint) => dev.createComputePipelineAsync({ layout, compute: { module: mod, entryPoint } }),
     ),
   )
   return { dev, pipes, group }
@@ -54,6 +54,7 @@ export class GpuBatch {
   private sets: number[] = []
   private plan: { pipe: number; x: number; y: number; offset: number }[] = []
   private samples
+  private blocks: number
   private stateSize: number
   private metricSize: number
   private read: GPUBuffer
@@ -70,7 +71,8 @@ export class GpuBatch {
     const { layers: depth, count } = graph
     const b = c.batch
     const features = 3 + (depth - 1) * c.width
-    this.stateSize = count * lanes * 3
+    this.blocks = master(c.precision) ? 4 : 3
+    this.stateSize = count * lanes * this.blocks
     this.metricSize = lanes * (depth + 1) * 4
     this.samples = configs.map((c) => data(c))
     const stride = Math.max(256, dev.limits.minUniformBufferOffsetAlignment)
@@ -102,7 +104,7 @@ export class GpuBatch {
             depth,
             c.model === 'MLP' ? acts.indexOf(c.activation) : 5,
             slot,
-            +(c.precision === 'BF16'),
+            ['FP32', 'BF16', 'BF16 + master', 'BF16 stochastic'].indexOf(c.precision),
             +(c.optimizer === 'AdamW'),
             +(c.loss === 'MSE'),
           ],
@@ -111,20 +113,28 @@ export class GpuBatch {
         if (slot === 0) this.sets.push(offset)
       }
     }
-    for (let i = 0; i < depth; i++) {
-      const w = graph.params[2 * i]
-      this.plan.push({ pipe: 0, x: Math.ceil(w.cols / 8), y: Math.ceil(b / 8), offset: this.sets[i] })
-    }
-    for (let i = depth - 1; i >= 0; i--) {
-      const w = graph.params[2 * i]
-      if (i > 0)
-        this.plan.push({ pipe: 1, x: Math.ceil(w.rows / 8), y: Math.ceil(b / 8), offset: this.sets[i] })
+    const tile = (i: number) => i > 0 && i < depth - 1 && c.width >= 32 && b >= 16
+    const matrix = (pipe: number, w: number, h: number, i: number) => {
+      const size = tile(i) ? 16 : 8
       this.plan.push({
-        pipe: 2,
-        x: Math.ceil(((w.rows + 1) * w.cols) / 128),
-        y: 1,
+        pipe: tile(i) ? pipe + 4 : pipe,
+        x: Math.ceil(w / size),
+        y: Math.ceil(h / size),
         offset: this.sets[i],
       })
+    }
+    for (let i = 0; i < depth; i++) matrix(0, graph.params[2 * i].cols, b, i)
+    for (let i = depth - 1; i >= 0; i--) {
+      const w = graph.params[2 * i]
+      if (i > 0) matrix(1, w.rows, b, i)
+      if (tile(i)) matrix(2, w.cols, w.rows + 1, i)
+      else
+        this.plan.push({
+          pipe: 2,
+          x: Math.ceil(((w.rows + 1) * w.cols) / 128),
+          y: 1,
+          offset: this.sets[i],
+        })
       this.plan.push({ pipe: 3, x: 1, y: 1, offset: this.sets[i] })
     }
     this.plan.push({ pipe: 3, x: 1, y: 1, offset: this.sets[depth] })
@@ -134,7 +144,7 @@ export class GpuBatch {
       make(b * lanes * features),
       make(b * lanes * features),
       make(b * 3 * lanes * chunk),
-      make(5 * lanes * chunk),
+      make(6 * lanes * chunk),
       make(count * 4 * lanes),
       make(this.metricSize * chunk),
     ]
@@ -149,8 +159,15 @@ export class GpuBatch {
     })
     dev.queue.writeBuffer(this.buffers[0], 0, commands)
     states.forEach(({ buf }, lane) =>
-      dev.queue.writeBuffer(this.buffers[1], lane * count * 12, buf as Float32Array<ArrayBuffer>),
+      dev.queue.writeBuffer(
+        this.buffers[1],
+        lane * count * 4 * this.blocks,
+        buf as Float32Array<ArrayBuffer>,
+      ),
     )
+  }
+  get state() {
+    return this.buffers[1]
   }
   async advance(t: number, amount: number, save: boolean) {
     const { dev, pipes } = this.ctx,
@@ -158,7 +175,8 @@ export class GpuBatch {
       lanes = cs.length,
       b = cs[0].batch
     const input = new Float32Array(b * 3 * amount * lanes),
-      settings = new Float32Array(5 * amount * lanes)
+      settings = new Float32Array(6 * amount * lanes)
+    const noise = new Uint32Array(settings.buffer)
     const enc = dev.createCommandEncoder(),
       pass = enc.beginComputePass()
     for (let s = 0; s < amount; s++) {
@@ -168,8 +186,9 @@ export class GpuBatch {
         for (let i = 0; i < b; i++) input.set(this.samples[lane][ids[i]], (k * b + i) * 3)
         settings.set(
           [lrAt(c, t + s), c.momentum, c.decay, 1 - c.momentum ** (t + s + 1), 1 - 0.999 ** (t + s + 1)],
-          k * 5,
+          k * 6,
         )
+        noise[k * 6 + 5] = c.seed ^ Math.imul(t + s + 1, 0x9e3779b9)
       })
       for (const op of this.plan) {
         pass.setPipeline(pipes[op.pipe])
@@ -215,7 +234,7 @@ export class GpuBatch {
           stalled: same / Math.max(1, updates),
         })
       }
-      const n = this.graph.count * 3
+      const n = this.graph.count * this.blocks
       return {
         rows,
         state: weights ? { t: t + amount, buf: weights.slice(lane * n, (lane + 1) * n) } : null,
@@ -224,6 +243,18 @@ export class GpuBatch {
     this.read.unmap()
     if (weights) this.stateRead.unmap()
     return batches
+  }
+  // A stop request can arrive between scheduled readbacks of a single run.
+  async snapshot(t: number): Promise<State> {
+    const { dev } = this.ctx
+    if (this.configs.length !== 1) throw Error('Expected a single trajectory')
+    const enc = dev.createCommandEncoder()
+    enc.copyBufferToBuffer(this.buffers[1], 0, this.stateRead, 0, this.stateSize * 4)
+    dev.queue.submit([enc.finish()])
+    await this.stateRead.mapAsync(GPUMapMode.READ)
+    const buf = new Float32Array(this.stateRead.getMappedRange()).slice()
+    this.stateRead.unmap()
+    return { t, buf }
   }
   destroy() {
     for (const r of this.resources) r.destroy()

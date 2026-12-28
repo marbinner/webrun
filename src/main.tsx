@@ -1,3 +1,15 @@
+import { Board } from './board'
+import { lrAt } from './config'
+import { ContinueTraining } from './continue'
+import { configAt, extendRun, combineProfile } from './run'
+import { saveCheckpoint, readCheckpoint } from './storage'
+import { Sigma, StepForward } from 'lucide-react'
+import { Suspense, lazy } from 'react'
+const RunSetup = lazy(() => import('./setup'))
+const Dock = lazy(async () => ({ default: (await import('./setup')).Dock }))
+import { Metrics, MetricEditor, type Metric, useTrace } from './metrics'
+import { Performance } from './performance'
+import { ChartNoAxesCombined, Gauge } from 'lucide-react'
 import { useState, useRef, useEffect, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -45,7 +57,7 @@ function initial() {
   return base
 }
 const first = initial()
-const tabs = ['Playground', 'Sweeps', 'Graph', 'History']
+const tabs = ['Playground', 'Sweeps', 'Graph', 'Metrics', 'Performance', 'History']
 const names: Record<string, string> = {
   Moons: 'Two moons',
   Circles: 'Concentric circles',
@@ -73,7 +85,13 @@ function Dashboard({
     [curvature, setCurve] = useState('Hessian')
   const c = r.c,
     rows = r.rows
-  const props = { steps: Math.max(c.steps, other?.c.steps ?? 0), t, select, hover, onHover }
+  const props = {
+    steps: Math.max(1, r.cancelled ? last(r) : c.steps, other?.c.steps ?? 0),
+    t,
+    select,
+    hover,
+    onHover,
+  }
   let valid = rows.findLast((l) => l.t <= t && l.acc != null),
     probe = rows.findLast((l) => l.t <= t && l.lambda != null)
   const layers = rows[0]?.layers.length ?? 0
@@ -108,93 +126,188 @@ function Dashboard({
   ]
   if (showRef && curvature === 'With 2/η')
     curve.push({ name: '2/η', color: mint, ys: rows.map(() => 2 / c.lr), dash: true })
+  type Signal = (row: Run['rows'][number], run: Run) => number | undefined
+  function standard(
+    id: string,
+    title: string,
+    label: string,
+    info: string,
+    read: Signal,
+    color: string,
+  ) {
+    const line = (q: Run) => ({
+      name: other ? runName(q.id) : label,
+      ys: q.rows.map((m) => read(m, q)),
+      color: q === r ? color : color === purple ? mint : purple,
+      dash: q !== r,
+    })
+    return {
+      id,
+      content: (
+        <Plot {...props} title={title} info={info} series={[line(r), ...(other ? [line(other)] : [])]} />
+      ),
+    }
+  }
   return (
-    <div className="dashboard">
-      <Boundary c={c} acc={valid?.acc} view={view} />
-      <Plot
-        {...props}
-        title={loss}
-        info={
-          loss === 'Loss'
-            ? 'Mean objective on each training batch and the held-out validation set. Select any step on the chart to inspect it.'
-            : loss === 'Stalled updates'
-              ? 'Fraction of nonzero updates lost when storing weights.'
-              : 'Values at the selected step.'
-        }
-        action={
-          <Options
-            label="Chart metric"
-            options={['Loss', 'Accuracy', 'Weight norm', 'Stalled updates']}
-            value={loss}
-            select={setLoss}
-          />
-        }
-        series={[
-          getSeries(
-            rows,
-            lkey,
-            other ? runName(r.id) : lkey === 'loss' ? 'Train' : lkey === 'acc' ? 'Validation' : loss,
-            purple,
-          ),
-          ...(other
-            ? compare(lkey, mint)
-            : lkey === 'loss'
-              ? [getSeries(rows, 'val', 'Validation', mint)]
-              : []),
-        ]}
-      />
-      <Plot
-        {...props}
-        key={'grad' + r.id}
-        title="Gradient norm"
-        info="L2 norm of raw parameter gradients before the update. Each layer includes its weights and bias."
-        action={
-          <Pick
-            label="Gradient grouping"
-            value={other && gradient === 'By layer' ? 'Global' : gradient}
-            set={setGrad}
-            options={[
-              'Global',
-              ...(layers <= 8 && !other ? ['By layer'] : []),
-              ...Array.from({ length: layers }, (_, i) => 'Layer ' + (i + 1)),
-            ]}
-          />
-        }
-        series={grads}
-      />
-      <Plot
-        {...props}
-        title="Hessian eigenvalue"
-        action={
-          showRef ? (
-            <Pick
-              label="Stability reference"
-              options={['Hessian', 'With 2/η']}
-              value={curvature}
-              set={setCurve}
+    <Board
+      name="dashboard"
+      items={[
+        { id: 'boundary', content: <Boundary c={c} acc={valid?.acc} view={view} /> },
+        {
+          id: 'objective',
+          content: (
+            <Plot
+              {...props}
+              title={loss}
+              info={
+                loss === 'Loss'
+                  ? 'Mean objective on each training batch and the held-out validation set. Select any step on the chart to inspect it.'
+                  : loss === 'Stalled updates'
+                    ? 'Fraction of nonzero updates lost when storing weights.'
+                    : 'Values at the selected step.'
+              }
+              action={
+                <Options
+                  label="Chart metric"
+                  options={['Loss', 'Accuracy', 'Weight norm', 'Stalled updates']}
+                  value={loss}
+                  select={setLoss}
+                />
+              }
+              series={[
+                getSeries(
+                  rows,
+                  lkey,
+                  other
+                    ? runName(r.id)
+                    : lkey === 'loss'
+                      ? 'Train'
+                      : lkey === 'acc'
+                        ? 'Validation'
+                        : loss,
+                  purple,
+                ),
+                ...(other
+                  ? compare(lkey, mint)
+                  : lkey === 'loss'
+                    ? [getSeries(rows, 'val', 'Validation', mint)]
+                    : []),
+              ]}
             />
-          ) : (
-            <span className="subtle">
-              {!c.probe
-                ? 'Off'
-                : !probe
-                  ? 'Lanczos'
-                  : !Number.isFinite(probe.lambda) || !Number.isFinite(probe.residual)
-                    ? 'Probe failed'
-                    : (probe.residual ?? Infinity) > 1e-4 * Math.max(1e-6, Math.abs(probe.lambda!))
-                      ? 'Estimate'
-                      : 'Converged'}
-            </span>
-          )
-        }
-        info={
-          c.probe
-            ? `Largest algebraic eigenvalue estimate · ${c.probeSize || c.size} training examples every ${c.probe} steps. Smooth loss in ${c.probeFormat === 'Same' ? (c.precision === 'FP64' ? 'FP64' : 'FP32') : c.probeFormat}. Latest Lanczos residual ${fmt(probe?.residual, 6)} after ${probe?.iters ?? '—'} iterations. Values between probes are connected for readability.`
-            : 'Enable curvature probes in Advanced settings.'
-        }
-        series={curve}
-      />
-    </div>
+          ),
+        },
+        {
+          id: 'gradients',
+          content: (
+            <Plot
+              {...props}
+              key={'grad' + r.id}
+              title="Gradient norm"
+              info="L2 norm of raw parameter gradients before the update. Each layer includes its weights and bias."
+              action={
+                <Pick
+                  label="Gradient grouping"
+                  value={other && gradient === 'By layer' ? 'Global' : gradient}
+                  set={setGrad}
+                  options={[
+                    'Global',
+                    ...(layers <= 8 && !other ? ['By layer'] : []),
+                    ...Array.from({ length: layers }, (_, i) => 'Layer ' + (i + 1)),
+                  ]}
+                />
+              }
+              series={grads}
+            />
+          ),
+        },
+        {
+          id: 'hessian',
+          content: (
+            <Plot
+              {...props}
+              title="Hessian eigenvalue"
+              action={
+                showRef ? (
+                  <Pick
+                    label="Stability reference"
+                    options={['Hessian', 'With 2/η']}
+                    value={curvature}
+                    set={setCurve}
+                  />
+                ) : (
+                  <span className="subtle">
+                    {!c.probe
+                      ? 'Off'
+                      : !probe
+                        ? 'Lanczos'
+                        : !Number.isFinite(probe.lambda) || !Number.isFinite(probe.residual)
+                          ? 'Probe failed'
+                          : (probe.residual ?? Infinity) > 1e-4 * Math.max(1e-6, Math.abs(probe.lambda!))
+                            ? 'Estimate'
+                            : 'Converged'}
+                  </span>
+                )
+              }
+              info={
+                c.probe
+                  ? `Largest algebraic eigenvalue estimate · ${c.probeSize || c.size} training examples every ${c.probe} steps. Smooth loss in ${c.probeFormat === 'Same' ? (c.precision === 'FP64' ? 'FP64' : 'FP32') : c.probeFormat}. Probe backend ${probe?.probePath ?? 'pending'}. Latest Lanczos residual ${fmt(probe?.residual, 6)} after ${probe?.iters ?? '—'} iterations. Values between probes are connected for readability.`
+                  : 'Enable curvature probes in Advanced settings.'
+              }
+              series={curve}
+            />
+          ),
+        },
+        standard(
+          'accuracy',
+          'Validation accuracy',
+          'Correct (%)',
+          'Percentage of held-out examples classified correctly with a zero logit threshold.',
+          (m) => (m.acc == null ? undefined : 100 * m.acc),
+          mint,
+        ),
+        standard(
+          'weight',
+          'Parameter norm',
+          '‖θ‖₂',
+          'L2 norm of all stored weights and biases, including any rounding.',
+          (m) => m.weight,
+          purple,
+        ),
+        standard(
+          'rate',
+          'Learning rate',
+          'η',
+          'The rate used for the update starting at this step. The last point is the last applied rate.',
+          (m, q) =>
+            m.t < (q.cancelled ? last(q) : q.c.steps) ? lrAt(configAt(q, m.t), m.t) : undefined,
+          palette[4],
+        ),
+        standard(
+          'ratio',
+          'Relative gradient',
+          '‖g‖₂ / ‖θ‖₂',
+          'Global raw gradient norm divided by the parameter norm. Zero denominators are skipped.',
+          (m) => (m.weight ? m.grad / m.weight : undefined),
+          mint,
+        ),
+        standard(
+          'stalled',
+          'Stalled updates',
+          'Unchanged (%)',
+          'Share of nonzero changes that did not change the stored parameter on the preceding update. Master weights may still move.',
+          (m) => (m.t ? 100 * m.stalled : undefined),
+          amber,
+        ),
+        standard(
+          'residual',
+          'Lanczos residual',
+          'Residual',
+          'Residual norm of the leading Ritz pair. A smaller value indicates a better resolved eigenpair. Enable curvature in Recording to measure it.',
+          (m) => m.residual,
+          palette[3],
+        ),
+      ]}
+    />
   )
 }
 function Timeline({
@@ -270,6 +383,21 @@ function App() {
     [modal, setModal] = useState(''),
     [notice, setNotice] = useState(''),
     [error, setError] = useState('')
+  const [pinned, dock] = useState(() => {
+    try {
+      return localStorage.getItem('webrun-setup') === 'pinned'
+    } catch {
+      return false
+    }
+  })
+  function pinSetup(value: boolean) {
+    dock(value)
+    setModal('')
+    try {
+      localStorage.setItem('webrun-setup', value ? 'pinned' : '')
+    } catch {}
+  }
+  const [trial, setTrial] = useState<Run>()
   const [mobile, setMobile] = useState(false)
   const [runs, setRuns] = useState<Run[]>([]),
     [active, setActive] = useState(0),
@@ -300,14 +428,55 @@ function App() {
   }
   const busy = !!job
   const [mobileConfig, setMobileConfig] = useState(false)
+  const [metrics, setMetrics] = useState<Metric[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('webrun-metrics') ?? '[]')
+      return Array.isArray(raw)
+        ? raw.filter((m) => typeof m?.expr === 'string' && typeof m?.name === 'string')
+        : []
+    } catch {
+      return []
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('webrun-metrics', JSON.stringify(metrics))
+    } catch {
+      /* private browsing */
+    }
+  }, [metrics])
+  const [editing, editMetric] = useState<Metric>()
+  const [stride, sample] = useState(5)
+  const trace = useTrace(run, metrics, stride, tab === 'Metrics')
+  const reference = useTrace(other, metrics, stride, tab === 'Metrics')
+  function track(metric?: Metric) {
+    play(false)
+    editMetric(metric)
+    setModal('metric')
+  }
+  function saveMetric(m: Metric) {
+    const others = metrics.filter((v) => v !== editing)
+    if (others.some((v) => v.expr === m.expr)) throw Error('That formula is already pinned.')
+    setMetrics(
+      editing && metrics.includes(editing)
+        ? metrics.map((v) => (v === editing ? m : v))
+        : [...metrics, m],
+    )
+    changeTab('Metrics')
+  }
   const [hasGPU, setGPU] = useState(false)
+  const [recoverable, recover] = useState(false)
   const [savedCount, remember] = useState(0)
   const storageError = () => say('Local storage unavailable. Export results before closing this tab.')
   async function restoreSweep() {
     try {
       const group = await restore()
       setSweep(group)
-      say('Restored saved results. Continue to finish missing trials.')
+      say(
+        group.some((r) => r.legacy)
+          ? 'Older results are available for export. Continue to recompute them with the new engine.'
+          : 'Restored saved results. Continue to finish missing trials.',
+      )
     } catch (e) {
       setError(String(e))
     }
@@ -337,9 +506,14 @@ function App() {
     setPaused(!paused)
   }
   function cancel() {
+    if (job === 'run' && w.current) {
+      w.current.postMessage({ type: 'stop' })
+      setPaused(false)
+      say('Stopping at the next checkpoint…')
+      return
+    }
     w.current?.terminate()
     w.current = null
-    if (job === 'run' && run && !run.done) run.cancelled = true
     if (job === 'sweep')
       sweep.forEach((r) => {
         if (!r.done) r.cancelled = true
@@ -349,7 +523,13 @@ function App() {
     ids([])
     say('Stopped. Completed results kept.')
   }
-  function execute(list: Run[], isSweep = false, start?: State) {
+  function execute(list: Run[], isSweep = false, start?: State, previous?: Run, keep = false) {
+    function rollback() {
+      if (previous) {
+        setRuns((all) => all.map((v) => (v.id === previous.id ? previous : v)))
+        setC((draft) => (draft === list[0].c ? previous.c : draft))
+      }
+    }
     w.current?.terminate()
     const runner = worker()
     w.current = runner
@@ -376,6 +556,7 @@ function App() {
       }
     }
     runner.onerror = (e) => {
+      rollback()
       for (const r of list)
         if (!r.done) {
           r.error = e.message || 'Training worker failed'
@@ -399,6 +580,7 @@ function App() {
         return
       }
       if (d.type === 'error') {
+        rollback()
         for (const id of d.ids) {
           const r = map.get(id)!
           r.error = d.message
@@ -416,17 +598,32 @@ function App() {
         r.divergent = false
         return
       }
+      if (previous && d.rows[0]?.t === start!.t) {
+        // The endpoint was already measured, including optional validation and curvature.
+        // Resume with its original stalled fraction and only append new points.
+        d.rows.shift()
+        d.states = d.states.filter((s: State) => s.t !== start!.t)
+      }
       r.rows.push(...d.rows)
       r.states.push(...d.states)
+      r.profile = combineProfile(previous?.profile, d.profile)
       r.path = d.path
-      r.ms = d.ms
+      r.ms = d.ms + (previous?.ms ?? 0)
       r.done = d.done
+      if (d.cancelled) {
+        r.cancelled = true
+        say('Stopped at step ' + last(r) + '. Use Train more to continue.')
+      }
       r.divergent = d.divergent
       if (isSweep && r.done) persist([r]).catch(storageError)
+      if (!isSweep && r.done && !r.divergent && (r.id !== 1 || previous))
+        saveCheckpoint(r)
+          .then(() => recover(true))
+          .catch(storageError)
       repaint()
     }
     runner.postMessage({
-      list: list.map(({ id, c }) => ({ id, c })),
+      list: list.map(({ id, c }) => ({ id, c, keep })),
       sweep: isSweep,
       start,
       prioritize: isSweep && list.length === 2304,
@@ -440,10 +637,11 @@ function App() {
       if (from && parent) {
         r.parent = parent.id
         r.fork = from.t
-        r.ancestry = [
-          ...(parent.ancestry ?? []).filter((a) => a.stop < from.t),
-          { stop: from.t, c: parent.c },
-        ]
+        r.ancestry = (parent.ancestry ?? []).filter((a) => a.stop <= from.t)
+        if (from.t > 0 && r.ancestry.at(-1)?.stop !== from.t) {
+          const phase = parent.ancestry?.find((a) => from.t < a.stop)
+          r.ancestry.push({ stop: from.t, c: phase?.c ?? parent.c, path: phase?.path ?? parent.path })
+        }
         r.rows = parent.rows.filter((m) => m.t < from.t)
         r.states = parent.states.filter((s) => s.t < from.t)
       }
@@ -465,9 +663,42 @@ function App() {
       setError((e as Error).message)
     }
   }
+  function trainMore(config: Config) {
+    if (busy || !run) return
+    try {
+      validate(config)
+      const extended = extendRun(run, config)
+      setRuns((old) => old.map((v) => (v === run ? extended : v)))
+      if (JSON.stringify(c) === JSON.stringify(run.c)) setC(config)
+      seek(null)
+      play(false)
+      setModal('')
+      execute([extended], false, run.states.at(-1), run)
+    } catch (e) {
+      setError(String(e))
+    }
+  }
+  function loadSaved(r: Run) {
+    const copy = { ...r, id: ++serial.current, parent: undefined }
+    setRuns((old) => [copy, ...old.slice(0, 39)])
+    openRun(copy)
+  }
+  async function restoreLast() {
+    try {
+      const r = await readCheckpoint()
+      if (!r) throw Error('No saved checkpoint')
+      validate(r.c)
+      loadSaved(r)
+      say('Restored the last checkpoint and recorded measurements.')
+    } catch (e) {
+      setError(String(e))
+    }
+  }
   function startSweep(configs: Config[], reuse: boolean) {
     if (busy) return
-    const cache = new Map(sweep.filter((r) => r.done && !r.error).map((r) => [JSON.stringify(r.c), r]))
+    const cache = new Map(
+      sweep.filter((r) => r.done && !r.error && !r.legacy).map((r) => [JSON.stringify(r.c), r]),
+    )
     const group = configs.map((v, i) => {
       const previous = reuse && cache.get(JSON.stringify(v))
       return previous ? { ...previous, id: i + 1 } : makeRun(i + 1, v)
@@ -481,18 +712,32 @@ function App() {
         (a, b) => Number(selected.has(JSON.stringify(b.c))) - Number(selected.has(JSON.stringify(a.c))),
       )
     }
-    if (order.length) execute(order, true)
-    else say('All runs already completed')
+    if (order.length) {
+      let total = 0
+      for (const c of configs) {
+        total += (2 * compile({ ...c, record: 'Replay' }).traceBytes) / (c.steps + 1)
+        if (total > 64e6) break
+      }
+      execute(order, true, undefined, undefined, total <= 64e6)
+    } else say('All runs already completed')
   }
   function inspectRun(r: Run) {
     if (busy) {
       say('Stop the active job or wait for completion before replaying.')
       return
     }
+    if (r.states.at(-1)?.t === r.c.steps) {
+      loadSaved({ ...r, c: { ...r.c, record: 'Replay' } })
+      say('Opened saved sweep checkpoints and measurements.')
+      return
+    }
     launch({ ...r.c, backend: r.path === 'WebGPU' ? 'WebGPU' : 'WASM', record: 'Auto' })
     say('Replaying this configuration with tensor history')
   }
   useEffect(() => {
+    readCheckpoint(true)
+      .then((v) => recover(!!v))
+      .catch(() => {})
     saved()
       .then(remember)
       .catch(() => {})
@@ -553,14 +798,14 @@ function App() {
     const start = run.states.findLast((s) => s.t <= t)
     if (!start) return
     pending.current = true
-    const original = run.ancestry?.find((a) => t < a.stop)?.c ?? current
+    const original = configAt(run, t)
     inspector.current.postMessage({
       type: fork ? 'fork' : 'view',
       c: original,
       t,
       id: node,
       key,
-      path: run.path,
+      path: run.ancestry?.find((a) => t < a.stop)?.path ?? run.path,
       start,
       surface: tab === 'Playground' && !fork,
       edges: tab === 'Graph',
@@ -600,7 +845,7 @@ function App() {
         if (busy) handlePause()
         else if (tab === 'Sweeps')
           document.querySelector<HTMLButtonElement>('#sweep-action .primary')?.click()
-        else launch()
+        else if (tab === 'Graph' || tab === 'Playground' || tab === 'Metrics') launch()
         return
       }
       if ((e.target as HTMLElement).closest('input,select,textarea,button')) return
@@ -631,7 +876,7 @@ function App() {
       label="Run training"
     />
   )
-  const chartTab = tab === 'Playground' || tab === 'Graph'
+  const chartTab = tab === 'Playground' || tab === 'Graph' || tab === 'Metrics'
   return (
     <div className="app">
       <header className="topbar">
@@ -641,7 +886,7 @@ function App() {
         </div>
         <nav className={mobile ? 'open' : ''}>
           {tabs.map((name, i) => {
-            const Icon = [Activity, Grid2x2, Network, History][i]
+            const Icon = [Activity, Grid2x2, Network, ChartNoAxesCombined, Gauge, History][i]
             return (
               <button
                 key={name}
@@ -650,6 +895,11 @@ function App() {
               >
                 <Icon />
                 {name}
+                {name === 'Metrics' && metrics.length > 0 && (
+                  <small aria-hidden="true" className="metric-count">
+                    {metrics.length}
+                  </small>
+                )}
                 {name === 'Sweeps' && job === 'sweep' && <i className="dirty" />}
               </button>
             )
@@ -662,9 +912,23 @@ function App() {
         </button>
         <div className="spacer" />
         <button
+          className="setup-trigger"
+          title="Run setup"
+          aria-label="Run setup"
+          onClick={() => {
+            setTrial(undefined)
+            setMobile(false)
+            play(false)
+            setModal('setup')
+          }}
+        >
+          <Sigma />
+          <span>Run setup</span>
+        </button>
+        <button
           className="device"
           title={`${hasGPU ? 'WebGPU available' : 'WebGPU not detected'} · Change execution device`}
-          onClick={() => setModal('settings')}
+          onClick={() => setModal('Precision')}
         >
           <span /> {run?.path || 'WASM'}
           <ChevronDown size={13} />
@@ -697,6 +961,14 @@ function App() {
         {chartTab && (
           <>
             <div className={'sidewrap ' + (mobileConfig ? 'opened' : '')}>
+              {pinned && run && (
+                <div className="dock-wrap sidebar">
+                  <Suspense fallback={<p>Loading equations…</p>}>
+                    <Dock run={run} step={t} unpin={() => pinSetup(false)} />
+                  </Suspense>
+                  <div className="sidebar-foot">{primary}</div>
+                </div>
+              )}
               <Controls
                 c={c}
                 change={setC}
@@ -751,6 +1023,29 @@ function App() {
               </span>
               <span className="spacer" />
               <button
+                className="secondary extend-button"
+                disabled={
+                  busy ||
+                  !run.done ||
+                  run.divergent ||
+                  !!run.error ||
+                  run.states.at(-1)?.t !== max ||
+                  max >= 10000
+                }
+                title={
+                  max >= 10000
+                    ? 'This run has reached the 10,000 step limit'
+                    : 'Resume from the final checkpoint'
+                }
+                onClick={() => {
+                  play(false)
+                  setModal('extend')
+                }}
+              >
+                <StepForward />
+                Train more
+              </button>
+              <button
                 className={'secondary ' + (other ? 'highlight' : '')}
                 onClick={() => (other ? setCompare(-1) : setModal('compare'))}
               >
@@ -770,7 +1065,23 @@ function App() {
                 Fork
               </button>
             </div>
-            {tab === 'Graph' ? (
+            {tab === 'Metrics' ? (
+              <Metrics
+                run={run}
+                other={other}
+                metrics={metrics}
+                set={setMetrics}
+                trace={trace}
+                reference={reference}
+                step={t}
+                go={go}
+                stride={stride}
+                sample={sample}
+                edit={track}
+                g={g}
+                openGraph={() => changeTab('Graph')}
+              />
+            ) : tab === 'Graph' ? (
               <Inspector
                 graph={g}
                 run={run}
@@ -778,7 +1089,8 @@ function App() {
                 node={node}
                 select={setNode}
                 view={view}
-                open={() => setModal('settings')}
+                track={track}
+                open={() => setModal('Graph builder')}
               />
             ) : (
               <Dashboard key={active} run={run} other={other} t={t} select={go} view={view} />
@@ -798,21 +1110,42 @@ function App() {
             active={sweepIDs}
             busy={busy}
             inspect={inspectRun}
+            setup={(r) => {
+              setTrial({ ...r, c: { ...r.c, record: 'Replay' } })
+              setModal('setup')
+            }}
             start={startSweep}
             pause={handlePause}
             cancel={cancel}
             rev={rev}
           />
         </div>
+        {run && (
+          <Performance
+            visible={tab === 'Performance'}
+            current={run}
+            sweep={sweep}
+            draft={c}
+            busy={busy}
+            gpu={hasGPU}
+            settings={() => setModal('Precision')}
+          />
+        )}
         {tab === 'History' && (
           <main className="page">
             <div className="page-head">
               <div>
                 <h1>Run history</h1>
                 <p>
-                  Recent runs in this tab, limited by memory. Download measurements before closing it.
+                  Recent runs in this tab. The latest completed training checkpoint is also saved on this
+                  device when storage is available.
                 </p>
               </div>
+              {recoverable && (
+                <button className="secondary" disabled={busy} onClick={restoreLast}>
+                  Restore last run
+                </button>
+              )}
               <button
                 className="secondary"
                 onClick={() => {
@@ -828,10 +1161,41 @@ function App() {
           </main>
         )}
       </div>
-      {modal === 'settings' || modal === 'json' ? (
-        <Advanced code={modal === 'json'} initial={c} save={setC} close={() => setModal('')} />
+      {modal === 'setup' && (
+        <Suspense
+          fallback={
+            <Modal name="Run setup" close={() => setModal('')}>
+              <div className="dialog-body">Formatting equations…</div>
+            </Modal>
+          }
+        >
+          <RunSetup
+            pin={chartTab && !trial && !pinned ? () => pinSetup(true) : undefined}
+            run={trial ?? run}
+            trial={!!trial}
+            draft={c}
+            other={trial ? undefined : other}
+            step={trial ? last(trial) : t}
+            close={() => setModal('')}
+          />
+        </Suspense>
+      )}
+      {modal === 'extend' && <ContinueTraining run={run} close={() => setModal('')} go={trainMore} />}
+      {modal === 'metric' && (
+        <MetricEditor g={g} c={current} initial={editing} close={() => setModal('')} add={saveMetric} />
+      )}
+      {['settings', 'json', 'Graph builder', 'Precision', 'Data', 'Learning', 'Recording'].includes(
+        modal,
+      ) ? (
+        <Advanced
+          section={modal}
+          code={modal === 'json'}
+          initial={c}
+          save={setC}
+          close={() => setModal('')}
+        />
       ) : null}
-      {modal === 'fork' && <Fork c={current} t={t} close={() => setModal('')} go={fork} />}
+      {modal === 'fork' && <Fork c={configAt(run, t)} t={t} close={() => setModal('')} go={fork} />}
       {(modal === 'runs' || modal === 'compare') && (
         <Modal
           name={modal === 'runs' ? 'Select run' : 'Compare with ' + runName(active)}
@@ -865,7 +1229,7 @@ function App() {
                 if (modal === 'runs') openRun(r)
                 else {
                   setCompare(r.id)
-                  changeTab('Playground')
+                  if (tab !== 'Metrics') changeTab('Playground')
                   setModal('')
                 }
               }}

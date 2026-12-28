@@ -8,7 +8,7 @@ struct Command {
 }
 
 struct Settings {
-  rate: f32, beta: f32, decay: f32, correction1: f32, correction2: f32,
+  rate: f32, beta: f32, decay: f32, correction1: f32, correction2: f32, noise: u32,
 }
 
 @group(0) @binding(0) var<uniform> c: Command;
@@ -20,10 +20,21 @@ struct Settings {
 @group(0) @binding(6) var<storage, read_write> scratch: array<vec4f>;
 @group(0) @binding(7) var<storage, read_write> metrics: array<vec4f>;
 
-fn roundWeight(x: f32) -> f32 {
+fn stateOffset(lane:u32) -> u32 {
+  return lane * c.params * select(3u,4u,c.bf16 == 2u);
+}
+
+fn roundWeight(x: f32, noise:u32, index:u32) -> f32 {
   if c.bf16 == 0u { return x; }
   // Bias by half a BF16 unit minus one plus the retained low bit for ties to even.
   let v = bitcast<u32>(x);
+  if c.bf16 == 3u {
+    var r = noise ^ (index * 0x85ebca6bu);
+    r = (r ^ (r >> 16u)) * 0x7feb352du;
+    r = (r ^ (r >> 15u)) * 0x846ca68bu;
+    r ^= r >> 16u;
+    return bitcast<f32>((v + (r & 65535u)) & 0xffff0000u);
+  }
   return bitcast<f32>((v + 32767u + ((v >> 16u) & 1u)) & 0xffff0000u);
 }
 
@@ -62,7 +73,7 @@ fn forward(@builtin(global_invocation_id) id: vec3u) {
   let lane = id.z;
   if j >= c.outputs || b >= c.batch { return; }
 
-  let offset = lane * c.params * 3u + c.param;
+  let offset = stateOffset(lane) + c.param;
   let f = feature(lane, b);
   let t = inputSlot(lane, b);
   var z = state[offset + c.inputs * c.outputs + j];
@@ -97,7 +108,7 @@ fn backward(@builtin(global_invocation_id) id: vec3u) {
   if i >= c.inputs || b >= c.batch { return; }
 
   let f = feature(lane, b);
-  let w = lane * 3u * c.params + c.param + i * c.outputs;
+  let w = stateOffset(lane) + c.param + i * c.outputs;
   var g = 0.;
   for (var j = 0u; j < c.outputs; j++) {
     g += delta[f + c.y + j] * state[w + j];
@@ -125,9 +136,15 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
     grad += delta[f + c.y + j] * x;
   }
 
-  let idx = lane * c.params * 3u + c.param + k;
+  storeUpdate(lane, k, grad);
+}
+
+fn storeUpdate(lane:u32, k:u32, grad:f32) {
+  let idx = stateOffset(lane) + c.param + k;
   let opt = config[c.slot * c.lanes + lane];
-  let w = state[idx];
+  let visible = state[idx];
+  var w = visible;
+  if c.bf16 == 2u { w = state[idx + c.params * 3u]; }
   let old = state[idx + c.params];
   var change = 0.;
   if c.adam == 1u {
@@ -141,11 +158,12 @@ fn update(@builtin(global_invocation_id) id: vec3u) {
     state[idx + c.params] = m;
     change = opt.rate * m;
   }
-  let newW = roundWeight(w - change);
+  if c.bf16 == 2u { state[idx + c.params * 3u] = w - change; }
+  let newW = roundWeight(w - change, opt.noise, c.param + k);
   state[idx] = newW;
   scratch[lane * c.params + c.param + k] = vec4f(
-    grad * grad, w * w,
-    select(0., 1., change != 0. && newW == w),
+    grad * grad, visible * visible,
+    select(0., 1., change != 0. && newW == visible),
     select(0., 1., change != 0.)
   );
 }
@@ -175,4 +193,63 @@ fn reduce(@builtin(local_invocation_index) i: u32, @builtin(workgroup_id) group:
   if i == 0u {
     metrics[(c.slot * c.lanes + lane) * (c.depth + 1u) + c.layer] = tmp[0];
   }
+}
+
+// Hidden matrices share tiles in workgroup memory. The three orientations
+// compute XW, D W^T, and X^T D. The latter fuses the optimizer into the store.
+var<workgroup> left: array<f32, 256>;
+var<workgroup> right: array<f32, 256>;
+
+fn tiled(id:vec3u, local:vec3u, mode:u32) {
+  let row = id.y;
+  let col = id.x;
+  let lane = id.z;
+  let u = local.x;
+  let v = local.y;
+  let i = v * 16u + u;
+  let offset = stateOffset(lane) + c.param;
+  let inner = select(select(c.inputs, c.outputs, mode == 1u), c.batch, mode == 2u);
+  let width = select(c.outputs, c.inputs, mode == 1u);
+  let height = select(c.batch, c.inputs + 1u, mode == 2u);
+  var sum = 0.;
+  if mode == 0u && col < width { sum = state[offset + c.inputs*c.outputs + col]; }
+  for(var start = 0u; start < inner; start += 16u) {
+    let k = start + u;
+    let j = start + v;
+    var a = 0.;
+    var b = 0.;
+    if row < height && k < inner {
+      if mode == 0u { a = signal[feature(lane,row) + c.x + k]; }
+      else if mode == 1u { a = delta[feature(lane,row) + c.y + k]; }
+      else if row == c.inputs { a = 1.; }
+      else { a = signal[feature(lane,k) + c.x + row]; }
+    }
+    if col < width && j < inner {
+      if mode == 0u { b = state[offset + j * c.outputs + col]; }
+      else if mode == 1u { b = state[offset + col * c.outputs + j]; }
+      else { b = delta[feature(lane,j) + c.y + col]; }
+    }
+    left[i] = a;
+    right[i] = b;
+    workgroupBarrier();
+    for(var z = 0u; z < 16u; z++) { sum += left[v*16u+z] * right[z*16u+u]; }
+    workgroupBarrier();
+  }
+  if row >= height || col >= width { return; }
+  let f = feature(lane,row);
+  if mode == 0u { signal[f + c.y + col] = activation(sum); }
+  else if mode == 1u { delta[f+c.x+col] = sum * derivative(signal[f+c.x+col]); }
+  else { storeUpdate(lane, row*c.outputs+col, sum); }
+}
+@compute @workgroup_size(16,16)
+fn tileForward(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_id) local:vec3u) {
+  tiled(id, local, 0u);
+}
+@compute @workgroup_size(16,16)
+fn tileBackward(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_id) local:vec3u) {
+  tiled(id, local, 1u);
+}
+@compute @workgroup_size(16,16)
+fn tileUpdate(@builtin(global_invocation_id) id:vec3u, @builtin(local_invocation_id) local:vec3u) {
+  tiled(id, local, 2u);
 }

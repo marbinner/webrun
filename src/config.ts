@@ -3,6 +3,32 @@ export const models = ['MLP', 'Residual', 'Linear', 'Deep linear', 'CNN', 'Trans
 export const acts = ['Tanh', 'ReLU', 'SiLU', 'Sigmoid', 'Sin', 'Identity']
 export const optims = ['SGD', 'AdamW', 'RMSProp', 'AdaGrad', 'Custom']
 export const formats = ['FP32', 'BF16', 'FP16', 'FP8 E4M3', 'FP8 E5M2', 'INT8', 'FP64']
+// Storage and update policy form one sweep axis, avoiding invalid combinations.
+export const profiles = [
+  ...formats,
+  'BF16 + master',
+  'BF16 stochastic',
+  'FP16 + master',
+  'FP8 E4M3 + master',
+  'FP8 E5M2 + master',
+]
+export const master = (p: string) => p.endsWith(' + master')
+export const storedAs = (p: string) => p.replace(/( \+ master| stochastic)$/, '')
+export const storageFormat = (p: string) => Math.max(0, formats.slice(0, -1).indexOf(storedAs(p)))
+export function precisionInfo(p: string) {
+  if (p === 'FP64') return 'FP64 arithmetic and storage in WASM.'
+  if (p === 'FP32') return 'FP32 arithmetic, optimizer state and parameters.'
+  return (
+    (master(p)
+      ? 'Accumulate updates in FP32. Round a copy to ' +
+        storedAs(p) +
+        ' for each forward and backward pass.'
+      : p === 'BF16 stochastic'
+        ? 'Round each weight to a neighboring BF16 value with probability proportional to distance. The seed fixes the rounding stream.'
+        : 'Round weights directly to ' + p + ' after every update.') +
+    ' Arithmetic and optimizer state stay in FP32.'
+  )
+}
 export const registry = {
   dataset: { title: 'Dataset', options: datasets },
   model: { title: 'Architecture', options: models },
@@ -15,7 +41,7 @@ export const registry = {
   steps: { title: 'Steps', min: 1, max: 10000, int: true },
   batch: { title: 'Batch size', min: 1, max: 4096, int: true },
   seed: { title: 'Seed', min: 0, max: 99999999, int: true },
-  precision: { title: 'Precision', options: formats },
+  precision: { title: 'Precision', options: profiles },
   decay: { title: 'Weight decay', min: 0, max: 1 },
   noise: { title: 'Noise', min: 0, max: 1 },
   size: { title: 'Training samples', min: 16, max: 4096, int: true },
@@ -192,6 +218,12 @@ export const pilot: Axes = {
   momentum: [0],
   seed: [1],
   precision: ['FP32', 'BF16'],
+}
+export const roundingStudy: Axes = {
+  width: [8, 32],
+  lr: [0.001, 0.1],
+  seed: [1, 2],
+  precision: ['FP32', 'BF16', 'BF16 + master', 'BF16 stochastic', 'FP8 E4M3 + master'],
 }
 export const full: Axes = {
   ...pilot,

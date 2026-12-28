@@ -1,0 +1,41 @@
+{
+  "preset": "Pilot",
+  "fast": false,
+  "chrome": "159.0.8154.112",
+  "steps": 250,
+  "size": 512,
+  "batch": 64,
+  "iters": 8,
+  "reports": [
+    {
+      "count": 48,
+      "diverged": 0,
+      "seconds": 25.64590000000596,
+      "byBackend": {
+        "WebGPU": 48
+      },
+      "curvature": {
+        "Off": 48
+      },
+      "maxLanes": 6,
+      "maxThreads": 1,
+      "maxLossDelta": 0,
+      "nonfiniteProbes": 0
+    },
+    {
+      "count": 48,
+      "diverged": 0,
+      "seconds": 47.10759999999404,
+      "byBackend": {
+        "WebGPU": 48
+      },
+      "curvature": {
+        "WebGPU": 48
+      },
+      "maxLanes": 6,
+      "maxThreads": 1,
+      "maxLossDelta": 0,
+      "nonfiniteProbes": 0
+    }
+  ]
+}
