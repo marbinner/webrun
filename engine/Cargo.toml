@@ -1,0 +1,14 @@
+[package]
+name = "webrun"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+half = "2.7"
+
+[profile.release]
+lto = true
+codegen-units = 1

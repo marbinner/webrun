@@ -13,3 +13,6 @@ dist/
 
 # macOS metadata
 .DS_Store
+
+# Compiled from engine/ by the web build
+/public/engine.wasm

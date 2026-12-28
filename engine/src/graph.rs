@@ -1,0 +1,520 @@
+use crate::number::{quantize, Real};
+// Numeric ABI shared with src/graph.ts. A tensor is [batch, rows, cols] or a
+// parameter [rows,cols]. Matmul shares the right matrix across all examples.
+pub const INPUT: u32 = 0;
+pub const PARAM: u32 = 1;
+pub const MM: u32 = 2;
+pub const ADD: u32 = 3;
+pub const MUL: u32 = 4;
+pub const TANH: u32 = 5;
+pub const RELU: u32 = 6;
+pub const SIGMOID: u32 = 7;
+pub const SILU: u32 = 8;
+pub const SIN: u32 = 9;
+pub const ID: u32 = 10;
+pub const NORM: u32 = 11;
+pub const SOFTMAX: u32 = 12;
+pub const SCORES: u32 = 13;
+pub const MIX: u32 = 14;
+pub const POOL: u32 = 15;
+pub const PATCH: u32 = 16;
+pub const BCE: u32 = 17;
+pub const SQUARE: u32 = 18;
+pub const MEAN: u32 = 19;
+pub const NEG: u32 = 20;
+pub const EXP: u32 = 21;
+pub const LOG: u32 = 22;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Node {
+    pub op: u32,
+    pub a: usize,
+    pub b: usize,
+    pub rows: usize,
+    pub cols: usize,
+}
+impl Node {
+    pub fn len(&self, n: usize) -> usize {
+        self.rows
+            * self.cols
+            * if self.op == PARAM || self.op == MEAN {
+                1
+            } else {
+                n
+            }
+    }
+}
+#[derive(Default)]
+pub struct Graph<T> {
+    pub nodes: Vec<Node>,
+    pub v: Vec<Vec<T>>,
+    pub g: Vec<Vec<T>>,
+    pub m: Vec<Vec<T>>,
+    pub s: Vec<Vec<T>>,
+    pub edge: Vec<T>,
+    pub act_format: u32,
+    pub grad_format: u32,
+}
+impl<T: Real> Graph<T> {
+    pub fn add(&mut self, node: Node, batch: usize) {
+        let n = node.len(batch);
+        let p = if node.op == PARAM { n } else { 0 };
+        self.v.push(vec![T::default(); n]);
+        self.g.push(vec![T::default(); n]);
+        self.m.push(vec![T::default(); p]);
+        self.s.push(vec![T::default(); p]);
+        self.nodes.push(node);
+    }
+    pub fn run(&mut self, n: usize, end: usize, back: bool) -> T {
+        for (i, &node) in self.nodes.iter().enumerate().take(end + 1) {
+            let size = node.len(n);
+            if back {
+                self.g[i][..size].fill(T::default());
+            }
+            if matches!(node.op, INPUT | PARAM) {
+                continue;
+            }
+            let (inputs, rest) = self.v.split_at_mut(i);
+            let out = &mut rest[0][..size];
+            let a = &inputs[node.a][..self.nodes[node.a].len(n)];
+            let b = &inputs[node.b][..self.nodes[node.b].len(n)];
+            forward(node, n, a, b, out);
+            if self.act_format != 0 && matches!(node.op, TANH..=SIN | NORM) {
+                for y in out {
+                    *y = T::n(quantize(y.val() as f32, self.act_format) as f64)
+                }
+            }
+        }
+        if back {
+            self.g[end][0] = T::n(1.);
+            for i in (0..=end).rev() {
+                let node = self.nodes[i];
+                if matches!(node.op, INPUT | PARAM) {
+                    continue;
+                }
+                let (prior, rest) = self.g.split_at_mut(i);
+                let d = &mut rest[0][..node.len(n)];
+                if self.grad_format != 0 && node.op != MEAN {
+                    for y in d.iter_mut() {
+                        *y = T::n(quantize(y.val() as f32, self.grad_format) as f64)
+                    }
+                }
+                for side in 0..=usize::from(binary(node.op)) {
+                    let j = if side == 0 { node.a } else { node.b };
+                    pullback(
+                        node,
+                        n,
+                        side,
+                        &self.nodes,
+                        &self.v,
+                        d,
+                        &mut prior[j][..self.nodes[j].len(n)],
+                    )
+                }
+            }
+        }
+        self.v[end][0]
+    }
+    pub fn contribution(&mut self, i: usize, side: usize, n: usize) {
+        let node = self.nodes[i];
+        let j = if side == 0 { node.a } else { node.b };
+        self.edge.clear();
+        self.edge.resize(self.nodes[j].len(n), T::default());
+        pullback(
+            node,
+            n,
+            side,
+            &self.nodes,
+            &self.v,
+            &self.g[i][..node.len(n)],
+            &mut self.edge,
+        );
+    }
+    pub fn round_weights(&mut self, format: u32) {
+        if format == 0 {
+            return;
+        }
+        for (i, node) in self.nodes.iter().enumerate() {
+            if node.op == PARAM {
+                for x in &mut self.v[i] {
+                    *x = T::n(quantize(x.val() as f32, format) as f64);
+                }
+            }
+        }
+    }
+    pub fn update(
+        &mut self,
+        opt: u32,
+        lr: f64,
+        beta: f64,
+        decay: f64,
+        step: i32,
+        format: u32,
+    ) -> f64 {
+        let (lr, b, wd) = (T::n(lr), T::n(beta), T::n(decay));
+        let one = T::n(1.);
+        let correct1 = one - T::n(beta.powi(step));
+        let correct2 = one - T::n(0.999_f64.powi(step));
+        let mut stalled = 0;
+        let mut proposed = 0;
+        for (i, node) in self.nodes.iter().enumerate() {
+            if node.op != PARAM {
+                continue;
+            }
+            let (w, g, m, s) = (&mut self.v[i], &self.g[i], &mut self.m[i], &mut self.s[i]);
+            for j in 0..w.len() {
+                let grad = g[j];
+                let delta = match opt {
+                    0 => {
+                        m[j] = b * m[j] + grad + wd * w[j];
+                        lr * m[j]
+                    }
+                    1 => {
+                        m[j] = b * m[j] + (one - b) * grad;
+                        s[j] = T::n(0.999) * s[j] + T::n(0.001) * grad * grad;
+                        lr * ((m[j] / correct1) / ((s[j] / correct2).sqrt() + T::n(1e-8))
+                            + wd * w[j])
+                    }
+                    2 => {
+                        s[j] = b * s[j] + (one - b) * grad * grad;
+                        lr * (grad / (s[j].sqrt() + T::n(1e-8)) + wd * w[j])
+                    }
+                    _ => {
+                        s[j] += grad * grad;
+                        lr * (grad / (s[j].sqrt() + T::n(1e-8)) + wd * w[j])
+                    }
+                };
+                let next = w[j] - delta;
+                let stored = if format == 0 {
+                    next
+                } else {
+                    T::n(quantize(next.val() as f32, format) as f64)
+                };
+                if delta.val() != 0. {
+                    proposed += 1;
+                    if stored.val() == w[j].val() {
+                        stalled += 1
+                    }
+                }
+                w[j] = stored;
+            }
+        }
+        stalled as f64 / proposed.max(1) as f64
+    }
+}
+fn binary(op: u32) -> bool {
+    matches!(op, MM | ADD | MUL | SCORES | MIX | BCE)
+}
+#[inline]
+fn axpy<T: Real>(y: &mut [T], x: &[T], a: T) {
+    for (u, v) in y.iter_mut().zip(x) {
+        *u += *v * a
+    }
+}
+fn forward<T: Real>(node: Node, n: usize, a: &[T], b: &[T], out: &mut [T]) {
+    let c = node.cols;
+    let r = node.rows;
+    let zero = T::default();
+    match node.op {
+        MM => {
+            let k = b.len() / c;
+            out.fill(zero);
+            for (x, y) in a.chunks_exact(k).zip(out.chunks_exact_mut(c)) {
+                for (u, w) in x.iter().zip(b.chunks_exact(c)) {
+                    axpy(y, w, *u)
+                }
+            }
+        }
+        ADD | MUL => {
+            for (i, y) in out.iter_mut().enumerate() {
+                let x = a[i % a.len()];
+                let z = b[i % b.len()];
+                *y = if node.op == ADD { x + z } else { x * z }
+            }
+        }
+        NORM | SOFTMAX => {
+            for (x, y) in a.chunks_exact(c).zip(out.chunks_exact_mut(c)) {
+                if node.op == NORM {
+                    let size = T::n(c as f64);
+                    let mean = x.iter().fold(zero, |s, &v| s + v) / size;
+                    let var = x.iter().fold(zero, |s, &v| s + (v - mean) * (v - mean)) / size;
+                    let inv = T::n(1.) / (var + T::n(1e-5)).sqrt();
+                    for j in 0..c {
+                        y[j] = (x[j] - mean) * inv;
+                    }
+                } else {
+                    let top = x
+                        .iter()
+                        .copied()
+                        .reduce(|p, q| if p.val() > q.val() { p } else { q })
+                        .unwrap();
+                    let mut sum = zero;
+                    for j in 0..c {
+                        y[j] = (x[j] - top).exp();
+                        sum += y[j];
+                    }
+                    for u in y {
+                        *u = *u / sum
+                    }
+                }
+            }
+        }
+        SCORES | MIX => {
+            let k = a.len() / n / r;
+            let scale = if node.op == SCORES {
+                T::n(1. / (k as f64).sqrt())
+            } else {
+                T::n(1.)
+            };
+            out.fill(zero);
+            for h in 0..n {
+                for i in 0..r {
+                    for j in 0..c {
+                        for q in 0..k {
+                            let z = if node.op == SCORES {
+                                (h * c + j) * k + q
+                            } else {
+                                (h * k + q) * c + j
+                            };
+                            out[(h * r + i) * c + j] += a[(h * r + i) * k + q] * b[z] * scale;
+                        }
+                    }
+                }
+            }
+        }
+        POOL => {
+            let k = a.len() / out.len();
+            out.fill(zero);
+            for h in 0..n {
+                for t in 0..k {
+                    axpy(
+                        &mut out[h * c..(h + 1) * c],
+                        &a[(h * k + t) * c..(h * k + t + 1) * c],
+                        T::n(1. / k as f64),
+                    );
+                }
+            }
+        }
+        PATCH => {
+            // Two ordered tokens, same padding, kernel width three.
+            let k = c / 3;
+            out.fill(zero);
+            for h in 0..n {
+                for i in 0..r {
+                    for j in 0..r {
+                        let dst = (h * r + i) * c + (1 + j - i) * k;
+                        out[dst..dst + k].copy_from_slice(&a[(h * r + j) * k..(h * r + j + 1) * k]);
+                    }
+                }
+            }
+        }
+        MEAN => out[0] = a.iter().fold(zero, |s, &x| s + x) / T::n(a.len() as f64),
+        _ => {
+            for (i, y) in out.iter_mut().enumerate() {
+                let x = a[i];
+                *y = match node.op {
+                    TANH => x.tanh(),
+                    RELU => {
+                        if x.val() > 0. {
+                            x
+                        } else {
+                            zero
+                        }
+                    }
+                    SIGMOID => x.sigmoid(),
+                    SILU => x * x.sigmoid(),
+                    SIN => x.sin(),
+                    ID => x,
+                    NEG => -x,
+                    EXP => x.exp(),
+                    LOG => x.log(),
+                    SQUARE => x * x,
+                    BCE => {
+                        if x.val() >= 0. {
+                            (x - x * b[i]) + (-x).exp().log1p()
+                        } else {
+                            x.exp().log1p() - x * b[i]
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
+}
+fn pullback<T: Real>(
+    node: Node,
+    n: usize,
+    side: usize,
+    nodes: &[Node],
+    v: &[Vec<T>],
+    d: &[T],
+    dst: &mut [T],
+) {
+    let c = node.cols;
+    let r = node.rows;
+    let a = &v[node.a][..nodes[node.a].len(n)];
+    let b = &v[node.b][..nodes[node.b].len(n)];
+    let zero = T::default();
+    let one = T::n(1.);
+    match node.op {
+        MM => {
+            let k = b.len() / c;
+            if side == 1 {
+                for (x, dy) in a.chunks_exact(k).zip(d.chunks_exact(c)) {
+                    for (u, dw) in x.iter().zip(dst.chunks_exact_mut(c)) {
+                        axpy(dw, dy, *u)
+                    }
+                }
+            } else {
+                for (dx, dy) in dst.chunks_exact_mut(k).zip(d.chunks_exact(c)) {
+                    for (u, w) in dx.iter_mut().zip(b.chunks_exact(c)) {
+                        let mut acc = zero;
+                        for j in 0..c {
+                            acc += dy[j] * w[j];
+                        }
+                        *u += acc;
+                    }
+                }
+            }
+        }
+        ADD | MUL => {
+            let other = if side == 0 { b } else { a };
+            for (i, &g) in d.iter().enumerate() {
+                let j = i % dst.len();
+                dst[j] += if node.op == ADD {
+                    g
+                } else {
+                    g * other[i % other.len()]
+                };
+            }
+        }
+        NORM | SOFTMAX => {
+            let mut y = vec![zero; c];
+            for ((x, dx), dy) in a
+                .chunks_exact(c)
+                .zip(dst.chunks_exact_mut(c))
+                .zip(d.chunks_exact(c))
+            {
+                forward(Node { rows: 1, ..node }, 1, x, &[], &mut y);
+                let dot = y.iter().zip(dy).fold(zero, |s, (&u, &g)| s + u * g);
+                if node.op == NORM {
+                    let size = T::n(c as f64);
+                    let mean = x.iter().fold(zero, |s, &v| s + v) / size;
+                    let var = x.iter().fold(zero, |s, &v| s + (v - mean) * (v - mean)) / size;
+                    let avg = dy.iter().fold(zero, |s, &v| s + v) / size;
+                    let inv = one / (var + T::n(1e-5)).sqrt();
+                    for j in 0..c {
+                        dx[j] += (dy[j] - avg - y[j] * dot / size) * inv
+                    }
+                } else {
+                    for j in 0..c {
+                        dx[j] += y[j] * (dy[j] - dot)
+                    }
+                }
+            }
+        }
+        SCORES | MIX => {
+            let k = a.len() / n / r;
+            let scale = if node.op == SCORES {
+                T::n(1. / (k as f64).sqrt())
+            } else {
+                one
+            };
+            for h in 0..n {
+                for i in 0..r {
+                    for j in 0..c {
+                        for q in 0..k {
+                            let z = if node.op == SCORES {
+                                (h * c + j) * k + q
+                            } else {
+                                (h * k + q) * c + j
+                            };
+                            let x = (h * r + i) * k + q;
+                            let g = d[(h * r + i) * c + j] * scale;
+                            if side == 0 {
+                                dst[x] += b[z] * g
+                            } else {
+                                dst[z] += a[x] * g
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        POOL => {
+            let k = dst.len() / d.len();
+            for h in 0..n {
+                for t in 0..k {
+                    axpy(
+                        &mut dst[(h * k + t) * c..(h * k + t + 1) * c],
+                        &d[h * c..(h + 1) * c],
+                        T::n(1. / k as f64),
+                    );
+                }
+            }
+        }
+        PATCH => {
+            let k = c / 3;
+            for h in 0..n {
+                for i in 0..r {
+                    for j in 0..r {
+                        let src = (h * r + i) * c + (1 + j - i) * k;
+                        axpy(
+                            &mut dst[(h * r + j) * k..(h * r + j + 1) * k],
+                            &d[src..src + k],
+                            one,
+                        );
+                    }
+                }
+            }
+        }
+        MEAN => {
+            let scale = d[0] / T::n(dst.len() as f64);
+            for u in dst {
+                *u += scale
+            }
+        }
+        _ => {
+            for (i, u) in dst.iter_mut().enumerate() {
+                let x = a[i];
+                let z = match node.op {
+                    TANH => {
+                        let y = x.tanh();
+                        one - y * y
+                    }
+                    RELU => {
+                        if x.val() > 0. {
+                            one
+                        } else {
+                            zero
+                        }
+                    }
+                    SIGMOID => {
+                        let y = x.sigmoid();
+                        y * (one - y)
+                    }
+                    SILU => {
+                        let y = x.sigmoid();
+                        y + x * y * (one - y)
+                    }
+                    SIN => x.cos(),
+                    ID => one,
+                    NEG => -one,
+                    EXP => x.exp(),
+                    LOG => one / x,
+                    SQUARE => x + x,
+                    BCE => {
+                        if side == 0 {
+                            x.sigmoid() - b[i]
+                        } else {
+                            -x
+                        }
+                    }
+                    _ => unreachable!(),
+                };
+                *u += z * d[i];
+            }
+        }
+    }
+}

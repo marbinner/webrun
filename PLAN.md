@@ -1,27 +1,74 @@
 # Webrun design plan
 
-**Status** — Discussion draft. The repository is initialized. Implementation and
-GitHub Pages deployment are still ahead. The product goals below come from our
-discussion. The architecture, example settings and milestones are proposals.
+**Status** — The first working release includes browser training, sweeps,
+curvature probes and a tensor inspector. See the [README](README.md) for
+current capabilities and limitations. This document records the longer-term
+design, including proposed scheduling policies, benchmarks and milestones.
 
 ## What Webrun should make easy
 
-Run small neural networks entirely in the browser to build intuition about deep
+Train neural networks entirely in the browser to build intuition about deep
 learning theory. The first priority is comparing many short runs across
 hyperparameters and seeds. From any surprising result, a user should be able to
 follow the evidence down to a particular step, example, tensor and gradient.
 
-The first experiment should answer a concrete question. **How does changing
-the learning rate affect stability, and how consistent is the effect across
-initializations?**
+## Decisions from the design discussion
 
-1. Pick a small MLP and a dataset. Choose eight learning rates and eight seeds.
-2. Run all 64 combinations. See results as they arrive, including failed runs.
-3. Compare median loss, variation across seeds and the frequency of divergence.
-   Select a cell to compare two rates with the same initialization.
-4. Scrub to a loss spike. Inspect curvature, layer gradients and the network
-   graph at that same step. Select a tensor to see its values and backward signal.
-5. Fork from an earlier checkpoint, change the rate and compare the resulting
+- Optimize across all three scales, from thousands of tiny networks to a few
+  models with millions of parameters. Measure performance separately at each scale.
+- Build our own automatic differentiation engine in Rust. Use WebAssembly
+  for local CPU execution and WebGPU for GPU acceleration.
+- Let users define arbitrary computation graphs, objectives and optimizers
+  through a visual editor, declarative configs and mathematical expressions.
+  All three should describe the same experiment.
+- Support full inspection of values and gradients. When resources are tight,
+  make the tradeoffs between recording, sampling and replay visible.
+- Treat numerical precision as an experiment variable. Include mixed precision,
+  configurable measurement precision and a numerical reference mode.
+- Cover linear and deep linear networks, MLPs with optional residual paths,
+  general feedforward DAGs, CNNs and transformers. Support teacher–student
+  experiments with independently configured teacher and student models.
+- Build a responsive scientific IDE. Keep the default workspace quiet and
+  reveal extra controls, plots and inspectors on demand.
+
+## First experiment — size, optimizer settings and precision
+
+**How do width and depth change the range of learning rates that train
+reliably, and does the answer change across datasets or numerical formats?**
+
+Use three locally generated binary classification tasks so the same model,
+objective and plots work across datasets. Hold each dataset and split fixed.
+Use two inputs, equal-width tanh hidden layers with biases, and one output
+logit. Keep the number of updates and examples seen equal. Report parameter
+count and elapsed time separately so users can also compare computational cost.
+
+| Axis | Proposed values |
+| --- | --- |
+| Dataset | Two moons, concentric circles, two spirals |
+| Hidden width | 8, 32, 128, 256 |
+| Hidden layers | 2, 4 |
+| Learning rate | Six logarithmically spaced values from 0.001 to 1 |
+| SGD momentum | 0, 0.9 |
+| Training seed | 1, 2, 3, 4 |
+| Precision | FP32 baseline and simulated BF16 weight storage |
+
+This gives **1,152 configurations per precision, or 2,304 runs in 1,152
+matched pairs**. Determine concurrency from the device and the memory cost of
+each group. Start with 48 runs covering all three datasets, both precisions,
+the narrowest and widest models, both depths and both endpoint learning rates.
+Use seed 1 and zero momentum for this pilot. Reuse completed runs as the full
+matrix fills in. Allow pause, resume and cancellation.
+
+1. Show a width-by-learning-rate heatmap per dataset, with controls for depth,
+   momentum and precision. Start with median final validation loss. Show
+   individual seeds, spread, completed counts and failures alongside it.
+2. Select a cell to compare trajectories for matched seeds and see the
+   within-pair change in validation loss. Report incomplete and failed pairs
+   separately. Count numerical failures such as nonfinite loss or weights
+   among attempted runs. Track device errors and cancellations separately.
+3. Scrub to a loss spike. Inspect curvature, layer gradients and the network
+   graph at that step. Select a tensor to see its values and backward signal.
+4. Fork from an earlier checkpoint, change one setting and compare the resulting
    trajectories while keeping the original run intact.
 
 ## One source of truth for experiments
@@ -39,27 +86,71 @@ Allow any eligible field to become a sweep axis. Preview run count and estimated
 memory before launch. Reject invalid combinations with a reason. Support
 exporting and sharing a versioned config independently of large data or traces.
 
-An illustrative config for the first experiment, with syntax still open
+The proposed first sweep could be expressed as follows.
 
 ```yaml
-dataset: { kind: sine, samples: 128 }
-model: { kind: mlp, hidden: [32, 32], activation: tanh, init: xavier_uniform }
-objective: { kind: mse, reduction: mean }
-optimizer: { kind: sgd, momentum: 0 }
-training: { steps: 500, batch: full }
+dataset: { train: 512, validation: 512, data_seed: 17 }
+model: { kind: mlp, activation: tanh, init: xavier_uniform, bias: true }
+objective: { kind: binary_cross_entropy_with_logits, reduction: mean }
+optimizer: { kind: sgd }
+training: { steps: 250, batch: 64 }
 sweep:
-  optimizer.lr: { scale: log, min: 0.01, max: 1.0, count: 8 }
-  seed: [1, 2, 3, 4, 5, 6, 7, 8]
+  dataset.kind: [two_moons, concentric_circles, two_spirals]
+  model.width: [8, 32, 128, 256]
+  model.hidden_layers: [2, 4]
+  optimizer.lr: { scale: log, min: 0.001, max: 1.0, count: 6 }
+  optimizer.momentum: [0, 0.9]
+  seed: [1, 2, 3, 4]
+  precision.profile: [fp32, simulated_bf16_weights]
 observe:
   loss: { every: 1 }
+  validation_loss: { every: 25 }
   gradient_norm: { every: 1, groups: [global, layer] }
-  hessian_max: { every: 50, data: full, method: lanczos }
+  hessian_max: { every: 50, data: full_train, method: lanczos, precision: fp32 }
 ```
 
 Derive separate random streams for initialization, data, minibatches, stochastic
-layers and probes. Match seeds across comparable settings. Reordering a sweep,
+layers, rounding and probes. For each shape, start the precision pair from the
+same unrounded weights, with identical examples in the same order. Across
+widths, match the data stream and initialization rule. Reordering a sweep,
 changing the number of runs in a batch or enabling a probe should leave the
 random draws for each run unchanged.
+
+## Precision is part of the experiment
+
+Give each profile explicit formats for stored parameters, forward and backward
+operands, accumulation, gradients, optimizer state, master weights and probes.
+Record rounding points, rounding rule, overflow behavior, scaling and the
+actual execution path. Show these details in the inspector. Never substitute
+an available format silently.
+
+| Format | Planned browser execution |
+| --- | --- |
+| FP32 | WebGPU and WASM baseline |
+| FP64 | WASM CPU training and reference measurements |
+| FP16 | WebGPU when the device exposes `shader-f16`, with a separately labeled simulation option |
+| BF16 | Explicit rounding at selected boundaries with wider arithmetic |
+| FP8 | Separate E4M3FN and E5M2 simulations with explicit scaling and saturation policies |
+| INT8 | Separate quantization experiment with defined scales, zero points and gradient rule |
+
+These choices follow the [WGSL floating-point types](https://www.w3.org/TR/WGSL/#floating-point-types),
+the [WebGPU FP16 feature](https://www.w3.org/TR/webgpu/#shader-f16),
+[WebAssembly number types](https://webassembly.github.io/spec/core/syntax/types.html#number-types)
+and the [FP8 format definitions](https://onnx.ai/onnx/technical/float8.html).
+Keep simulated results separate from measurements of native hardware throughput.
+
+For the first precision comparison, round all trainable parameters to BF16
+at initialization and after each update using round-to-nearest, ties-to-even.
+Use the rounded values in FP32 arithmetic. Keep gradients, momentum, updates
+before storage and probes in FP32. Neither profile keeps a separate master
+copy. Track the fraction of nonzero proposed updates that leave the stored
+value unchanged. This directly tests whether small updates disappear.
+
+Compute curvature on the smooth FP32 training objective at the stored parameter
+values, outside the rounding operation. Label the probe precision and dataset.
+Later comparisons can vary activation precision, accumulation, master copies
+and loss scaling independently. Use FP64 reference runs for short numerical
+checks and test rounding at ties, subnormal values and overflow boundaries.
 
 ## The graph is the shared mathematical representation
 
@@ -135,12 +226,18 @@ and 1,000 steps. Exact historical inspection requires budgeting for recordings.
 Check replay against saved measurements and surface any drift. Avoid promising
 bitwise replay across devices, backends or changes to kernel fusion.
 
+Estimate the size of full traces, pinned tensors and summaries before launch.
+If full history exceeds the budget, first reduce concurrent runs where that
+helps. Offer narrower captures, less frequent measurements or replay for the
+remaining gap. Show the effective policy and any omissions in each result.
+Preserve explicitly pinned values or flag that the request cannot fit.
+
 ## Proposed implementation
 
 - **TypeScript UI** for the config editor, linked charts, DAG and tensor inspector.
-- **Rust compiled to WebAssembly in a worker** for the registry, graph,
-  differentiation, sweep scheduling, memory planning and CPU execution. Keep
-  the core runnable natively for development tests.
+- **Rust compiled to WebAssembly in a worker** for the registry, graph, custom
+  autodiff, sweep scheduling, memory planning and CPU execution. Keep the core
+  runnable natively for development tests.
 - **WebGPU via wgpu and WGSL** for accelerated execution. Provide a WASM CPU
   path for devices without WebGPU and for workloads where it wins. Keep all
   training, analysis and persistence local to the browser.
@@ -156,6 +253,21 @@ keep training state on the device, submit bounded chunks of steps and read
 compact results back asynchronously. Schedule rendering independently. Keep
 pause, cancellation and single-step inspection responsive.
 
+### Performance across scales
+
+Use three benchmark groups to guide optimization. The ranges are workload
+targets. The scheduler should adapt to device limits and measured performance.
+
+| Model parameters | Workload | Optimize and measure |
+| --- | --- | --- |
+| Roughly 100–10,000 | Thousands of short runs | Completed runs per second, dispatch cost and startup latency |
+| 10,000–1 million | Dozens to hundreds of runs | Throughput across compatible runs and peak memory |
+| 1–10 million | One or a few runs | Step latency, memory headroom and inspection responsiveness |
+
+The first sweep covers the smaller two groups. For the third, benchmark two
+additional MLPs with two equal-width hidden layers each. Widths of 1,024
+and 3,072 give about 1.05 million and 9.45 million parameters respectively.
+
 Benchmark end-to-end sweep time, time to first plot, peak memory, responsiveness
 and measurement overhead. Compare cold and warm execution, with and without
 curvature probes. Use those results to choose backend and batch size. Explore
@@ -163,6 +275,13 @@ fused updates, specialized matrix kernels and multiple steps per workgroup for
 tiny models after the general path is correct.
 
 ## Interaction design
+
+Open on a compact experiment editor and a results area. Keep run controls,
+progress, the active comparison and selected metrics immediately accessible.
+Let users open and pin panels for the graph, tensor details, advanced numerical
+settings or profiling. Preserve their layout and selection between views.
+Measure time to first result, input latency during training and scrub latency
+on both recorded and replayed steps. Prioritize the selected run for inspection.
 
 Use one selection across all views, including run, step, phase, tensor and
 example. Keep the config editor, main workspace, timeline and inspector linked.
@@ -180,40 +299,38 @@ example. Keep the config editor, main workspace, timeline and inspector linked.
 
 ## Proposed build order and checks
 
-1. **Reference engine.** Build the typed config, small CPU graph, MLP, MSE and
-   full-batch SGD. Verify gradients and Hessian-vector products numerically.
-   Test shared parameters and residual paths.
-2. **First complete sweep.** Run the 64 combinations in the browser. Show
-   linked results, seed comparisons and the default metrics. Verify that
-   independently executed and batched runs agree within stated tolerances.
-3. **Acceleration.** Add WebGPU, batching, memory budgets and asynchronous
-   readback. Compare CPU and GPU results. Test fallback, pause and cancellation.
+1. **Reference engine.** Build the typed config, custom Rust autodiff and CPU
+   graph. Cover MLPs, MSE, stable binary cross-entropy with logits and SGD with
+   optional momentum. Verify gradients and Hessian-vector products against
+   numerical checks in FP64. Test shared parameters and residual paths.
+2. **First comparison.** Implement the datasets and FP32 and simulated BF16
+   weight profiles. Run a small paired subset in the browser. Validate seed
+   pairing, rounding and metric timing. Show linked results and inspect a run.
+3. **Full sweep.** Add WebGPU, batching, memory budgets and asynchronous
+   readback. Run the proposed matrix. Check independent versus batched results
+   and CPU versus GPU results within stated tolerances. Test pause, resume,
+   cancellation, fallback and all three performance groups.
 4. **Deep inspection.** Connect the DAG to the timeline, add exact recording,
    checkpoint replay and forks. Verify that incoming gradient contributions
    sum to the displayed adjoint. Test the inspector on fused operations.
-5. **Optimize and expand.** Profile real sweeps, specialize demonstrated
-   bottlenecks and add components through the registry. Check that enabling
+5. **Optimize and expand.** Profile sweeps, specialize demonstrated bottlenecks,
+   extend precision profiles and add the remaining model families. Connect the
+   visual editor and expression language to the shared graph. Check that
    observation preserves the training trajectory within numerical tolerance.
 6. **Publish later.** Serve the static app on GitHub Pages under `/webrun/`.
    Verify asset, worker and WASM paths and test both computation backends.
 
 ## Longer-term directions and open choices
 
-Extend to deep linear networks, CNNs, residual networks and small transformers.
-Add teacher–student tasks, image classification and modular arithmetic, along
-with cross-entropy, momentum, AdamW, schedules, initialization and width scaling.
-Use these to explore signal propagation, optimizer dynamics, feature learning,
-grokking and scaling.
+Add image classification and modular arithmetic, multiclass cross-entropy,
+AdamW, schedules and width scaling. Use these to explore signal propagation,
+optimizer dynamics, feature learning, grokking and scaling.
 
 Further research tools could include custom observable expressions, gradient
 alignment, Hessian spectra, neural tangent kernels, representation similarity
 and controlled interventions on activations or gradients in a forked run.
 
-Still open for discussion
-
-- How large should a typical model and sweep be on the target devices?
-- Which graph and differentiation components should we own or reuse?
-- How much exact tensor history should be recorded by default, and what
-  slowdown or storage use is acceptable for curvature and replay?
-- How far should the first release go beyond declarative configuration toward
-  user-programmable models, objectives and interventions?
+Details to resolve through experiments and design work include the default
+capture budget for each device, the numerical tolerances for each precision
+profile, the syntax of the expression language and which specialized kernels
+produce a measurable speedup.

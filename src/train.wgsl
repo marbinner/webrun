@@ -1,0 +1,178 @@
+// One z slice per independent model. Offsets are in words except for the
+// dynamic uniform offset. One slot describes one step in the submitted chunk.
+struct Command {
+  batch: u32, lanes: u32, params: u32, features: u32,
+  inputs: u32, outputs: u32, x: u32, y: u32,
+  param: u32, layer: u32, depth: u32, activation: u32,
+  slot: u32, bf16: u32, adam: u32, loss: u32,
+}
+
+struct Settings {
+  rate: f32, beta: f32, decay: f32, correction1: f32, correction2: f32,
+}
+
+@group(0) @binding(0) var<uniform> c: Command;
+@group(0) @binding(1) var<storage, read_write> state: array<f32>;
+@group(0) @binding(2) var<storage, read_write> signal: array<f32>;
+@group(0) @binding(3) var<storage, read_write> delta: array<f32>;
+@group(0) @binding(4) var<storage, read> samples: array<f32>;
+@group(0) @binding(5) var<storage, read> config: array<Settings>;
+@group(0) @binding(6) var<storage, read_write> scratch: array<vec4f>;
+@group(0) @binding(7) var<storage, read_write> metrics: array<vec4f>;
+
+fn roundWeight(x: f32) -> f32 {
+  if c.bf16 == 0u { return x; }
+  // Bias by half a BF16 unit minus one plus the retained low bit for ties to even.
+  let v = bitcast<u32>(x);
+  return bitcast<f32>((v + 32767u + ((v >> 16u) & 1u)) & 0xffff0000u);
+}
+
+fn sigmoid(x: f32) -> f32 { return 1. / (1. + exp(-x)); }
+
+fn activation(x: f32) -> f32 {
+  switch c.activation {
+    case 0u: { return tanh(x); }
+    case 1u: { return max(0., x); }
+    case 3u: { return sigmoid(x); }
+    default: { return x; }
+  }
+}
+
+fn derivative(y: f32) -> f32 {
+  switch c.activation {
+    case 0u: { return 1. - y * y; }
+    case 1u: { return select(0., 1., y > 0.); }
+    case 3u: { return y * (1. - y); }
+    default: { return 1.; }
+  }
+}
+
+fn feature(lane: u32, b: u32) -> u32 {
+  return (lane * c.batch + b) * c.features;
+}
+
+fn inputSlot(lane: u32, b: u32) -> u32 {
+  return ((c.slot * c.lanes + lane) * c.batch + b) * 3u;
+}
+
+@compute @workgroup_size(8, 8)
+fn forward(@builtin(global_invocation_id) id: vec3u) {
+  let j = id.x;
+  let b = id.y;
+  let lane = id.z;
+  if j >= c.outputs || b >= c.batch { return; }
+
+  let offset = lane * c.params * 3u + c.param;
+  let f = feature(lane, b);
+  let t = inputSlot(lane, b);
+  var z = state[offset + c.inputs * c.outputs + j];
+  for (var i = 0u; i < c.inputs; i++) {
+    var x = signal[f + c.x + i];
+    if c.layer == 0u { x = samples[t + i]; }
+    z += x * state[offset + i * c.outputs + j];
+  }
+
+  if c.layer + 1u == c.depth {
+    let label = samples[t + 2u];
+    let y = sigmoid(z);
+    var cost = max(z, 0.) - label * z + log(1. + exp(-abs(z)));
+    var grad = y - label;
+    if c.loss == 1u {
+      cost = grad * grad;
+      grad *= 2. * y * (1. - y);
+    }
+    signal[f + c.y] = cost;
+    delta[f + c.y] = grad / f32(c.batch);
+  } else {
+    signal[f + c.y + j] = activation(z);
+  }
+}
+
+// The preceding layer needs its adjoint before update can overwrite this layer.
+@compute @workgroup_size(8, 8)
+fn backward(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  let b = id.y;
+  let lane = id.z;
+  if i >= c.inputs || b >= c.batch { return; }
+
+  let f = feature(lane, b);
+  let w = lane * 3u * c.params + c.param + i * c.outputs;
+  var g = 0.;
+  for (var j = 0u; j < c.outputs; j++) {
+    g += delta[f + c.y + j] * state[w + j];
+  }
+  delta[f + c.x + i] = g * derivative(signal[f + c.x + i]);
+}
+
+// One invocation per parameter. Biases follow the weight matrix contiguously.
+@compute @workgroup_size(128)
+fn update(@builtin(global_invocation_id) id: vec3u) {
+  let k = id.x;
+  let lane = id.z;
+  if k >= (c.inputs + 1u) * c.outputs { return; }
+
+  let i = k / c.outputs;
+  let j = k % c.outputs;
+  var grad = 0.;
+  for (var b = 0u; b < c.batch; b++) {
+    let f = feature(lane, b);
+    var x = 1.;
+    if i < c.inputs {
+      if c.layer == 0u { x = samples[inputSlot(lane, b) + i]; }
+      else { x = signal[f + c.x + i]; }
+    }
+    grad += delta[f + c.y + j] * x;
+  }
+
+  let idx = lane * c.params * 3u + c.param + k;
+  let opt = config[c.slot * c.lanes + lane];
+  let w = state[idx];
+  let old = state[idx + c.params];
+  var change = 0.;
+  if c.adam == 1u {
+    let m = old * opt.beta + grad * (1. - opt.beta);
+    let v = state[idx + c.params * 2u] * 0.999 + 0.001 * grad * grad;
+    state[idx + c.params] = m;
+    state[idx + c.params * 2u] = v;
+    change = opt.rate * (m / opt.correction1 / (sqrt(v / opt.correction2) + 1e-8) + opt.decay * w);
+  } else {
+    let m = old * opt.beta + grad + opt.decay * w;
+    state[idx + c.params] = m;
+    change = opt.rate * m;
+  }
+  let newW = roundWeight(w - change);
+  state[idx] = newW;
+  scratch[lane * c.params + c.param + k] = vec4f(
+    grad * grad, w * w,
+    select(0., 1., change != 0. && newW == w),
+    select(0., 1., change != 0.)
+  );
+}
+
+// Each layer emits four scalars per run. A final reduction stores batch loss.
+var<workgroup> tmp: array<vec4f, 128>;
+@compute @workgroup_size(128)
+fn reduce(@builtin(local_invocation_index) i: u32, @builtin(workgroup_id) group: vec3u) {
+  let lane = group.z;
+  var v = vec4f(0.);
+  if c.layer == c.depth {
+    for (var j = i; j < c.batch; j += 128u) {
+      v.x += signal[feature(lane, j) + c.y] / f32(c.batch);
+    }
+  } else {
+    for (var k = i; k < (c.inputs + 1u) * c.outputs; k += 128u) {
+      v += scratch[lane * c.params + c.param + k];
+    }
+  }
+
+  tmp[i] = v;
+  workgroupBarrier();
+  for (var s = 64u; s > 0u; s = s / 2u) {
+    if i < s { tmp[i] += tmp[i + s]; }
+    workgroupBarrier();
+  }
+  if i == 0u {
+    metrics[(c.slot * c.lanes + lane) * (c.depth + 1u) + c.layer] = tmp[0];
+  }
+}

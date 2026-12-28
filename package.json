@@ -1,0 +1,31 @@
+{
+  "name": "webrun",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "wasm": "cargo build --manifest-path engine/Cargo.toml --release --target wasm32-unknown-unknown && node scripts/wasm.mjs",
+    "dev": "npm run wasm && vite",
+    "build": "npm run wasm && tsc --noEmit && vite build && node scripts/notices.mjs",
+    "deploy": "npm run build && bash scripts/pages.sh",
+    "preview": "vite preview",
+    "test": "cargo test --manifest-path engine/Cargo.toml && npm run build && node tests/browser.mjs"
+  },
+  "dependencies": {
+    "@dagrejs/dagre": "^3.1.5",
+    "@fontsource-variable/inter": "^6.0.1",
+    "@fontsource-variable/jetbrains-mono": "^6.0.1",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@webgpu/types": "^0.1.74",
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
