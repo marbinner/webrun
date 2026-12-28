@@ -102,7 +102,7 @@
 }
 .graph-legend span,
 .rms-key,
-.rms-key span {
+.rms-key > span {
   display: inline-flex;
   gap: 6px;
   align-items: center;

@@ -37,7 +37,8 @@ export async function restore() {
         if (!header || ![1, 2].includes(header.version)) throw Error('No compatible saved sweep')
         const rows = header.configs.map((c, i) => makeRun(i + 1, checked(c)))
         for (const r of runs)
-          if (rows[r.id - 1]) rows[r.id - 1] = { ...r, legacy: r.legacy || header.version === 1 }
+          if (rows[r.id - 1])
+            rows[r.id - 1] = { ...r, c: checked(r.c), legacy: r.legacy || header.version === 1 }
         ok(rows)
       } catch (e) {
         bad(e)
@@ -65,7 +66,7 @@ const checkpointStore = 'checkpoint'
 export async function saveCheckpoint(run: Run) {
   const db = await open()
   const times = new Set([0, ...(run.ancestry ?? []).map((a) => a.stop), run.rows.at(-1)?.t])
-  const states = run.states.filter((s) => times.has(s.t))
+  const states = run.states.filter((s) => times.has(s.t) || s.direction)
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction(checkpointStore, 'readwrite')
     tx.oncomplete = () => resolve()
@@ -81,6 +82,16 @@ export async function readCheckpoint(summary = false) {
     const store = db.transaction(checkpointStore).objectStore(checkpointStore)
     const req = summary ? store.getKey('last') : store.get('last')
     req.onerror = () => reject(req.error)
-    req.onsuccess = () => resolve(req.result)
+    req.onsuccess = () => {
+      const run = req.result
+      if (summary || !run) return resolve(run)
+      try {
+        run.c = checked(run.c)
+        for (const phase of run.ancestry ?? []) phase.c = checked(phase.c)
+        resolve(run)
+      } catch (error) {
+        reject(error)
+      }
+    }
   })
 }

@@ -1,4 +1,5 @@
 import { type Config, type Field, registry, lrAt } from './config'
+import { analyze, ratio } from './stability'
 import { type Run, configAt, status } from './run'
 
 export function download(name: string, content: string | Blob) {
@@ -29,7 +30,21 @@ export function csv(runs: Run[]) {
   const quote = (s: unknown) =>
     typeof s === 'string' ? '"' + s.replaceAll('"', '""') + '"' : String(s ?? '')
   const lines = [
-    ['run', 'status', 'backend', ...keys, ...columns, 'layer_norms', 'learning_rate'].join(','),
+    [
+      'run',
+      'status',
+      'backend',
+      ...keys,
+      ...columns,
+      'edge_ratio',
+      'mode_growth',
+      'mode_cosine',
+      'implied_fraction',
+      'alarm_step',
+      'forecast_step',
+      'layer_norms',
+      'learning_rate',
+    ].join(','),
   ]
   for (const r of runs) {
     let start = '',
@@ -52,6 +67,12 @@ export function csv(runs: Run[]) {
           ',' +
           [
             ...columns.map((k) => m[k]),
+            ratio(c, m.t, m.lambda),
+            m.signal?.r,
+            m.signal?.cos,
+            m.signal?.fraction,
+            m.signal?.alarm?.k,
+            m.signal?.alarm?.changing.offset == null ? '' : m.t + m.signal.alarm.changing.offset,
             m.layers.join(' '),
             m.t < (r.cancelled ? r.rows.at(-1)!.t : r.c.steps) ? lrAt(c, m.t) : '',
           ].join(','),
@@ -85,11 +106,18 @@ export function summaryCSV(runs: Run[]) {
     'probe_backend',
     'lanes',
     'workers',
+    'peak_edge_ratio',
+    'near_edge_percent',
+    'first_10pct_rise',
+    'alarm_step',
+    'forecast_step',
+    'forecast_minus_observed',
   ]
   return [
     labels.join(','),
     ...runs.map((r) => {
       const t = r.rows.at(-1)
+      const study = analyze(r)
       return [
         r.id,
         ...axes.map((k) => r.c[k]),
@@ -108,6 +136,12 @@ export function summaryCSV(runs: Run[]) {
         t?.probePath,
         r.profile?.lanes,
         r.profile?.threads,
+        study.peak == null ? undefined : study.ratios[study.peak],
+        study.near == null ? undefined : 100 * study.near,
+        study.event,
+        study.alarm?.k,
+        study.predicted,
+        study.error,
       ].join(',')
     }),
   ].join('\n')

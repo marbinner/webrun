@@ -24,6 +24,9 @@ pub const MEAN: u32 = 19;
 pub const NEG: u32 = 20;
 pub const EXP: u32 = 21;
 pub const LOG: u32 = 22;
+pub const CE: u32 = 23;
+pub const HALF_SQUARED: u32 = 24;
+pub const GELU: u32 = 25;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Node {
@@ -89,7 +92,7 @@ impl<T: Real> Graph<T> {
             let a = &inputs[node.a][..self.nodes[node.a].len(n)];
             let b = &inputs[node.b][..self.nodes[node.b].len(n)];
             forward(node, n, a, b, out);
-            if self.act_format != 0 && matches!(node.op, TANH..=SIN | NORM) {
+            if self.act_format != 0 && matches!(node.op, TANH..=SIN | NORM | GELU) {
                 for y in out {
                     *y = T::n(quantize(y.val() as f32, self.act_format) as f64)
                 }
@@ -237,7 +240,7 @@ impl<T: Real> Graph<T> {
     }
 }
 fn binary(op: u32) -> bool {
-    matches!(op, MM | ADD | MUL | SCORES | MIX | BCE)
+    matches!(op, MM | ADD | MUL | SCORES | MIX | BCE | CE | HALF_SQUARED)
 }
 #[inline]
 fn axpy<T: Real>(y: &mut [T], x: &[T], a: T) {
@@ -274,6 +277,24 @@ fn input_gradient<T: Real>(dx: &mut [T], dy: &[T], weights: &[T]) {
     {
         *u += dy.iter().zip(w).fold(T::default(), |s, (&d, &v)| s + d * v);
     }
+}
+
+// Keep the maximum separate so equal, very large logits still give log(C).
+fn log_partition<T: Real>(x: &[T]) -> (T, T) {
+    let max = x
+        .iter()
+        .copied()
+        .reduce(|a, b| if a.val() > b.val() { a } else { b })
+        .unwrap();
+    (
+        max,
+        x.iter()
+            .fold(T::default(), |s, &v| s + (v - max).exp())
+            .log(),
+    )
+}
+fn gelu_tanh<T: Real>(x: T) -> T {
+    (T::n(0.7978845608028654) * (x + T::n(0.044715) * x * x * x)).tanh()
 }
 
 fn forward<T: Real>(node: Node, n: usize, a: &[T], b: &[T], out: &mut [T]) {
@@ -380,15 +401,31 @@ fn forward<T: Real>(node: Node, n: usize, a: &[T], b: &[T], out: &mut [T]) {
             }
         }
         PATCH => {
-            // Two ordered tokens, same padding, kernel width three.
+            // Ordered tokens, same padding, kernel width three.
             let k = c / 3;
             out.fill(zero);
             for h in 0..n {
                 for i in 0..r {
-                    for j in 0..r {
+                    for j in i.saturating_sub(1)..r.min(i + 2) {
                         let dst = (h * r + i) * c + (1 + j - i) * k;
                         out[dst..dst + k].copy_from_slice(&a[(h * r + j) * k..(h * r + j + 1) * k]);
                     }
+                }
+            }
+        }
+        CE | HALF_SQUARED => {
+            let width = a.len() / n;
+            for ((x, y), loss) in a.chunks_exact(width).zip(b.chunks_exact(width)).zip(out) {
+                *loss = if node.op == CE {
+                    let (max, log_z) = log_partition(x);
+                    x.iter()
+                        .zip(y)
+                        .fold(zero, |s, (&z, &t)| s + t * (log_z - (z - max)))
+                } else {
+                    x.iter().zip(y).fold(zero, |s, (&z, &t)| {
+                        let diff = z - (t - T::n(1. / width as f64));
+                        s + T::n(0.5) * diff * diff
+                    })
                 }
             }
         }
@@ -407,6 +444,7 @@ fn forward<T: Real>(node: Node, n: usize, a: &[T], b: &[T], out: &mut [T]) {
                     }
                     SIGMOID => x.sigmoid(),
                     SILU => x * x.sigmoid(),
+                    GELU => T::n(0.5) * x * (T::n(1.) + gelu_tanh(x)),
                     SIN => x.sin(),
                     ID => x,
                     NEG => -x,
@@ -437,7 +475,7 @@ impl<'a, T> Inputs<'a, T> {
     fn new(nodes: &[Node], v: &'a [Vec<T>], i: usize, n: usize, act_format: u32) -> Self {
         let node = nodes[i];
         let values = |j: usize| &v[j][..nodes[j].len(n)];
-        let rounded = act_format != 0 && matches!(node.op, TANH..=SIN | NORM);
+        let rounded = act_format != 0 && matches!(node.op, TANH..=SIN | NORM | GELU);
         Self {
             a: values(node.a),
             b: values(node.b),
@@ -585,7 +623,7 @@ fn pullback<T: Real>(
             let k = c / 3;
             for h in 0..n {
                 for i in 0..r {
-                    for j in 0..r {
+                    for j in i.saturating_sub(1)..r.min(i + 2) {
                         let src = (h * r + i) * c + (1 + j - i) * k;
                         axpy(
                             &mut dst[(h * r + j) * k..(h * r + j + 1) * k],
@@ -604,6 +642,31 @@ fn pullback<T: Real>(
                     _ => y,
                 };
                 *u += factor * g;
+            }
+        }
+        CE | HALF_SQUARED => {
+            let width = a.len() / n;
+            for (i, (dx, &dy)) in dst.chunks_exact_mut(width).zip(d).enumerate() {
+                let x = &a[i * width..(i + 1) * width];
+                let y = &b[i * width..(i + 1) * width];
+                if node.op == CE {
+                    let (max, log_z) = log_partition(x);
+                    let sum = y.iter().fold(zero, |s, &v| s + v);
+                    for j in 0..width {
+                        let logp = x[j] - max - log_z;
+                        dx[j] += dy
+                            * if side == 0 {
+                                logp.exp() * sum - y[j]
+                            } else {
+                                -logp
+                            };
+                    }
+                } else {
+                    for j in 0..width {
+                        let grad = dy * (x[j] - (y[j] - T::n(1. / width as f64)));
+                        dx[j] += if side == 0 { grad } else { -grad };
+                    }
+                }
             }
         }
         MEAN => {
@@ -634,6 +697,15 @@ fn pullback<T: Real>(
                     SILU => {
                         let y = x.sigmoid();
                         y + x * y * (one - y)
+                    }
+                    GELU => {
+                        let h = gelu_tanh(x);
+                        T::n(0.5)
+                            * (one
+                                + h
+                                + x * (one - h * h)
+                                    * T::n(0.7978845608028654)
+                                    * (one + T::n(3. * 0.044715) * x * x))
                     }
                     SIN => x.cos(),
                     ID => one,

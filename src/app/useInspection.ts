@@ -84,7 +84,7 @@ export function useInspection({ run, t, node, tab, playing, job, launch, setErro
       id: node,
       key,
       path: run.ancestry?.find((a) => t < a.stop)?.path ?? run.path,
-      start: repeat ? undefined : start,
+      start: repeat ? undefined : { t: start.t, buf: start.buf },
     })
   }
   useEffect(() => {

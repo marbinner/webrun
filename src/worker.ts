@@ -140,8 +140,7 @@ async function execute(list: Task[], sweep: boolean, start?: State) {
             const count = Math.min(max, tasks.length, 4)
             calibration = await calibrate(context, c, g, count)
             desired =
-              calibration.gpu < calibration.cpu / threads ||
-              (!!c.probe && c.probeFormat !== 'FP64' && g.count >= 8192)
+              calibration.gpu < calibration.cpu / threads || (probeMemory(c, g) > 0 && g.count >= 8192)
             reason = desired ? 'Measured throughput and probe support' : 'Measured CPU throughput'
           } else reason = 'Large dense model'
         } catch (error) {

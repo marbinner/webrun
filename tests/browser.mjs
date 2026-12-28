@@ -498,6 +498,36 @@ try {
   }
   console.log('All model families, numeric profiles and graph expressions ran')
   if (gpu) {
+    const image = {
+      ...tiny,
+      steps: 4,
+      valid: 2,
+      probe: 0,
+      dataset: 'CIFAR-10',
+      resolution: 'Quarter',
+      optimizer: 'SGD',
+      momentum: 0,
+      lr: 0.02,
+    }
+    const images = [
+      ...['Cross-entropy', 'MSE', 'Half-squared'].flatMap((loss) =>
+        [3, 5].map((seed) => ({ ...image, loss, seed })),
+      ),
+      { ...image, dataset: 'MNIST', resolution: 'Native', model: 'Linear', lr: 0.01 },
+    ]
+    const wasmImages = await run(images)
+    const gpuImages = await run(images.map((c) => ({ ...c, backend: 'WebGPU' })))
+    for (const [i, rows] of wasmImages.entries()) {
+      assert.equal(gpuImages[i].length, 5)
+      for (const [t, row] of rows.entries()) {
+        for (const key of ['grad', 'loss', 'weight', 'val', 'acc']) {
+          if (row[key] === undefined) continue
+          const actual = gpuImages[i][t][key]
+          assert.ok(Math.abs(row[key] - actual) < 1e-3, ['image', i, t, key, row[key], actual].join(' '))
+        }
+      }
+    }
+    console.log('Ten-class image objectives agree on WebGPU and WASM')
     const configs = []
     for (const optimizer of ['SGD', 'AdamW'])
       for (const precision of ['FP32', 'BF16', 'BF16 + master', 'BF16 stochastic'])

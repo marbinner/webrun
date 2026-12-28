@@ -1,9 +1,18 @@
-import { base, checked, type Axes, type Config } from './config'
+import { base, checked, withDataset, type Axes, type Config } from './config'
 import type { Score } from './sweep'
 
 export type Experiment = {
   title: string
-  topic: 'Standard' | 'Optimization' | 'Signal flow' | 'Architectures' | 'Generalization' | 'Precision'
+  topic:
+    | 'Standard'
+    | 'Image classification'
+    | 'Spike timing'
+    | 'Edge of stability'
+    | 'Optimization'
+    | 'Signal flow'
+    | 'Architectures'
+    | 'Generalization'
+    | 'Precision'
   question: string
   watch: string
   config: Config
@@ -12,13 +21,14 @@ export type Experiment = {
   score: Score
   chart?: 'With 2/η' | 'By layer'
   tensor?: string
+  lab?: 'Cancellation' | 'Row mix'
 }
 
 // Small enough to explore on a CPU. Resolve against the same defaults and
 // ranges as the editor, never against the user's current draft.
 function setup(changes: Partial<Config>) {
   return checked({
-    ...base,
+    ...withDataset(base, changes.dataset ?? base.dataset),
     size: 256,
     width: 16,
     batch: 32,
@@ -31,6 +41,278 @@ function setup(changes: Partial<Config>) {
 }
 const sgd = { optimizer: 'SGD', momentum: 0, lr: 0.1 }
 const seed = [7, 11]
+
+const edgeDefaults = {
+  ...sgd,
+  lr: 1.25,
+  size: 128,
+  batch: 128,
+  steps: 160,
+  probe: 2,
+  probeSize: 0,
+  iters: 8,
+  valid: 8,
+}
+function edge(
+  title: string,
+  question: string,
+  watch: string,
+  settings: Partial<Config>,
+  axes: Axes,
+  score: Score = 'Peak edge ratio',
+): Experiment {
+  return {
+    title,
+    topic: 'Edge of stability',
+    question,
+    watch,
+    config: setup({ ...edgeDefaults, ...settings }),
+    axes,
+    score,
+  }
+}
+const timingDefaults = { ...edgeDefaults, timing: 'Monitor', backend: 'WASM', probe: 0, steps: 160 }
+const imageTiming = {
+  size: 128,
+  batch: 128,
+  width: 24,
+  depth: 3,
+  activation: 'GELU',
+  resolution: 'Quarter',
+}
+function timing(
+  title: string,
+  question: string,
+  watch: string,
+  settings: Partial<Config>,
+  axes: Axes,
+  score: Score = 'Absolute forecast error',
+): Experiment {
+  return {
+    title,
+    topic: 'Spike timing',
+    question,
+    watch,
+    config: setup({ ...timingDefaults, ...settings }),
+    axes,
+    score,
+  }
+}
+
+const studies: Experiment[] = [
+  edge(
+    'Below the edge',
+    'What does stable descent look like?',
+    'Start at η = 0.5. Check the peak ratio and count upward loss steps. In the sweep, keep seed 7 fixed and raise the rate.',
+    { lr: 0.5 },
+    { lr: [0.2, 0.5, 0.8, 1.25], seed },
+  ),
+  edge(
+    'Crossing without a spike',
+    'Does sharpness above 2/η force an immediate rise?',
+    'Jump to the first ratio above one. Advance one step at a time. Look for a positive loss change before sharpness falls again.',
+    { lr: 1, steps: 240 },
+    { lr: [0.8, 1, 1.1, 1.25], seed },
+    'Near edge (%)',
+  ),
+  edge(
+    'Progressive sharpening',
+    'How long can the unstable direction grow quietly?',
+    'Compare the first crossing, first 10% rise and steepest jump. Fork before the rise and cut η in half. Check the paired ratio after the fork.',
+    { probe: 1, steps: 110 },
+    { lr: [1.2, 1.25, 1.35], seed },
+    'First 10% rise',
+  ),
+  edge(
+    'Repeated crossings on XOR',
+    'How long can training stay near the edge?',
+    'Look for repeated excursions around one. Compare raw loss with its trailing average. The sweep counts probes in the 0.9–1.1 band.',
+    { dataset: 'XOR', steps: 320, probe: 4 },
+    { lr: [1, 1.25, 1.5], seed },
+    'Near edge (%)',
+  ),
+  edge(
+    'Self-stabilization after a burst',
+    'How does sharpness respond to a large loss jump?',
+    'Try reverse replay from the steepest jump. Follow the edge ratio through the burst and check whether loss recovers without changing the learning rate.',
+    { lr: 1.5, steps: 120, probe: 1 },
+    { lr: [1.25, 1.5, 1.6], seed },
+  ),
+  edge(
+    'Width, depth and the edge',
+    'Which architectures start above the edge?',
+    'Inspect step zero. Compare initial curvature and the steepest jump with depth fixed, then vary depth at fixed width.',
+    { width: 8 },
+    { width: [8, 16, 32], depth: [1, 2, 4] },
+  ),
+  edge(
+    'The role of initialization',
+    'How much does the seed move the first burst?',
+    'Keep the same 128 examples. Hold the initialization scale fixed and compare the first 10% rise across seeds. Missing cells have no hit.',
+    { seed: 11 },
+    { seed: [7, 11, 19, 31], scale: [0.7, 1] },
+    'First 10% rise',
+  ),
+  edge(
+    'Momentum changes the threshold',
+    'Why can loss rise below the heavy-ball limit?',
+    'Use 2(1+β)/η for this unnormalized velocity update. Early oscillations can occur below the local stability boundary.',
+    { momentum: 0.9 },
+    { momentum: [0, 0.5, 0.9], lr: [0.6, 1.25, 2] },
+  ),
+  edge(
+    'A moving edge',
+    'Can cosine decay defuse a burst?',
+    'Compare constant and decaying rates from identical weights. Watch how η changes the ratio even when the eigenvalue increases.',
+    { schedule: 'Cosine', steps: 240 },
+    { schedule: ['Constant', 'Cosine', 'Linear'], lr: [1.25, 1.5] },
+    'Near edge (%)',
+  ),
+  edge(
+    'Mini-batch noise at the edge',
+    'Can the full-data Hessian predict noisy batch loss?',
+    'Each Hessian uses all 128 examples. Training loss uses a changing batch. Compare validation loss and treat the ratio only as a reference.',
+    { batch: 32 },
+    { batch: [16, 32, 64, 128], lr: [0.5, 1.25] },
+    'Validation loss',
+  ),
+  edge(
+    'What the probe misses',
+    'Can coarse probes hide sharpness peaks?',
+    'Hold the optimizer fixed and change only probe spacing and Lanczos iterations. Check whether the measured maximum and residual agree.',
+    { probe: 10, iters: 4 },
+    { probe: [1, 5, 10], iters: [4, 10] },
+  ),
+  edge(
+    'Rounding near instability',
+    'How do rounded updates shift the loss burst?',
+    'Check stalled updates around the first crossing. Compare FP32 against BF16 with and without master weights. The Hessian models the smooth loss.',
+    { precision: 'BF16', backend: 'WASM' },
+    { precision: ['FP32', 'BF16', 'BF16 + master'], lr: [1, 1.25] },
+    'First 10% rise',
+  ),
+  edge(
+    'A different objective',
+    'Does a different objective move the threshold?',
+    'For MSE, compare the ratio across learning rates before comparing loss magnitudes. The output is a sigmoid probability.',
+    { loss: 'MSE', lr: 3 },
+    { loss: ['MSE', 'Cross-entropy'], lr: [1, 2, 3] },
+  ),
+  timing(
+    'Predict the first loss rise',
+    'How early can four updates reveal a growing oscillation?',
+    'Open the timing lab. Jump to the alarm, compare constant and changing gain, then reveal the measured crossing. Follow the Hessian in parallel.',
+    { probe: 2, steps: 128 },
+    { lr: [1.2, 1.25, 1.4], seed },
+  ),
+  timing(
+    'CIFAR-10 · Move one parameter',
+    'Can a single coordinate move a loss rise by four steps?',
+    'This browser-sized example uses 256 fixed images and a smaller MLP. At the alarm, test ±2 and ±4. Contrast the top coordinate, dense direction and matched control. Check peak loss after delays.',
+    {
+      ...imageTiming,
+      dataset: 'CIFAR-10',
+      size: 256,
+      batch: 256,
+      seed: 601,
+      dataSeed: 601,
+      loss: 'Half-squared',
+      lr: 0.18,
+      steps: 305,
+      valid: 25,
+    },
+    { lr: [0.18, 0.22], seed: [601, 602] },
+  ),
+  timing(
+    'Fashion-MNIST · Sparse control',
+    'How much larger is the sparse edit than a dense one?',
+    'Use the residual model. Compare edit norms and actual shifts for the same signed projection. Check whether delaying the event increases the peak.',
+    { ...imageTiming, dataset: 'Fashion-MNIST', model: 'Residual', depth: 4, lr: 0.04 },
+    { lr: [0.04, 0.08], seed },
+  ),
+  timing(
+    'MNIST · Changing gain',
+    'Does growth speed up before the event?',
+    'Compare the changing-gain forecast to the constant-gain estimate, then try the current gain and fixed 1.5 edit rules.',
+    { ...imageTiming, dataset: 'MNIST', lr: 0.12 },
+    { lr: [0.08, 0.12, 0.16], seed },
+  ),
+  timing(
+    'CIFAR-10 · Short warning',
+    'What changes when there are only a few steps of warning?',
+    'Use cross-entropy and a smaller fixed batch. Compare different rates. Requests earlier than the alarm are unavailable.',
+    { ...imageTiming, dataset: 'CIFAR-10', lr: 0.16, steps: 96 },
+    { lr: [0.12, 0.16, 0.22], seed },
+  ),
+  {
+    ...timing(
+      'CIFAR-10 · One noisy row',
+      'How much fresh noise spoils a timing edit?',
+      'In Timing lab, test shifts with row mix α = 0, then 0.01 and 1. Each step replaces that fraction of one example’s gradient. Compare each change with its own untreated baseline.',
+      {
+        ...imageTiming,
+        dataset: 'CIFAR-10',
+        size: 256,
+        batch: 256,
+        seed: 601,
+        dataSeed: 601,
+        loss: 'Half-squared',
+        lr: 0.22,
+        steps: 200,
+        valid: 25,
+      },
+      { lr: [0.22, 0.24], seed: [601, 602] },
+    ),
+    lab: 'Row mix',
+  },
+  {
+    ...timing(
+      'Can we cancel the oscillation?',
+      'Does removing the entire estimated mode prevent a rise?',
+      'Compare dense cancellation with one half-size SGD step. Watch for a later, larger peak. After testing, rescore the same trajectories at 5%, 10% and 20%.',
+      { lr: 1.2, probe: 1, steps: 120 },
+      { lr: [1.1, 1.2, 1.25], seed },
+    ),
+    lab: 'Cancellation',
+  },
+  timing(
+    'False alarm or late rise?',
+    'What if the forecast crossing never happens?',
+    'Look for an alarm with no observed crossing in the 32-step window. Contrast this with the silent lower-rate run. Missing events are not zero errors.',
+    { lr: 1, steps: 180, probe: 4 },
+    { lr: [0.5, 1, 1.1, 1.25], seed },
+    'First 10% rise',
+  ),
+  timing(
+    'When the detector misses',
+    'Can a loss rise precede the first eligible alarm?',
+    'This initialization can rise almost immediately. The detector starts at step 12 and stops at the first event. Compare with smaller rates.',
+    { ...imageTiming, dataset: 'CIFAR-10', lr: 0.6, steps: 64 },
+    { lr: [0.16, 0.28, 0.6], seed },
+    'First 10% rise',
+  ),
+]
+
+const imagePresets: Experiment[] = ['MNIST', 'Fashion-MNIST', 'CIFAR-10'].map((dataset) => ({
+  topic: 'Image classification',
+  title: dataset + ' · Image classifier',
+  question: 'How much can a small MLP learn from ' + dataset + ' pixels?',
+  watch:
+    'Select a held-out image, then scrub the timeline to watch its predicted class. Compare training and validation losses. In Data, change the resolution to Native for the original pixels.',
+  config: setup({
+    dataset,
+    activation: 'ReLU',
+    width: 32,
+    depth: 1,
+    steps: 100,
+    size: 512,
+    valid: 10,
+    probe: 0,
+    lr: 0.003,
+  }),
+  axes: { width: [16, 32], seed },
+  score: 'Accuracy',
+}))
 
 export const experiments: Experiment[] = [
   {
@@ -180,9 +462,10 @@ export const experiments: Experiment[] = [
     score: 'Validation loss',
     tensor: 'W1',
   },
+  ...imagePresets,
   {
     title: 'Edge of stability',
-    topic: 'Optimization',
+    topic: 'Edge of stability',
     question: 'How close does the largest Hessian eigenvalue get to 2/η during full-batch descent?',
     watch:
       'Line up loss spikes with the dashed 2/η reference. Fork just before a spike and halve the learning rate.',
@@ -201,6 +484,7 @@ export const experiments: Experiment[] = [
     score: 'Hessian λmax',
     chart: 'With 2/η',
   },
+  ...studies,
   {
     title: 'Momentum and overshoot',
     topic: 'Optimization',

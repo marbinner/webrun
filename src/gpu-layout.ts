@@ -20,6 +20,7 @@ export const chunk = 16
 
 export function compatible(c: Config) {
   return (
+    c.timing !== 'Monitor' &&
     ['MLP', 'Linear', 'Deep linear'].includes(c.model) &&
     gpuStorage.has(c.precision) &&
     c.actFormat === 'FP32' &&
@@ -31,7 +32,7 @@ export function compatible(c: Config) {
 }
 
 function featureCount(c: Config, g: Graph) {
-  return 3 + (g.layers - 1) * c.width
+  return g.nodes[0].cols + g.nodes[g.output].cols + (g.layers - 1) * c.width
 }
 
 export function denseLayout(c: Config, g: Graph, lanes: number, batch: number) {
@@ -44,7 +45,7 @@ export function denseLayout(c: Config, g: Graph, lanes: number, batch: number) {
     // The last training command is a loss reduction and uses the readout shape.
     const i = Math.min(layer, g.layers - 1)
     const w = g.params[2 * i]
-    const x = i === 0 ? 0 : 2 + (i - 1) * c.width
+    const x = i === 0 ? 0 : g.nodes[0].cols + (i - 1) * c.width
     return [
       batch,
       lanes,
@@ -64,12 +65,12 @@ export function denseLayout(c: Config, g: Graph, lanes: number, batch: number) {
 }
 
 export function laneLimit(c: Config, g: Graph) {
-  const bytes = g.count * 48 + c.batch * (16 + 8 * c.width * c.depth + chunk * 12)
+  const bytes = g.count * 48 + c.batch * (8 * featureCount(c, g) + chunk * 4 * (g.nodes[0].cols + 1))
   return Math.min(32, Math.floor(120e6 / bytes))
 }
 
 export function probeMemory(c: Config, g: Graph) {
-  if (!c.probe || c.probeFormat === 'FP64') return 0
+  if (g.nodes[g.output].cols !== 1 || !c.probe || c.probeFormat === 'FP64') return 0
   const batch = c.probeSize || c.size
   return 16 * batch * featureCount(c, g) + 12 * batch + 4 * g.count * (1 + Math.min(c.iters, g.count))
 }

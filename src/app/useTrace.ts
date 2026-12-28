@@ -57,7 +57,7 @@ export function useTrace(r: Run | undefined, metrics: Metric[], stride: number, 
         const state = states[group.from]
         bytes += state.buf.byteLength
         if (group.c !== c || (segments.length && bytes > 2e6)) break
-        segments.push({ state, steps: group.steps })
+        segments.push({ state: { t: state.t, buf: state.buf }, steps: group.steps })
         next++
       }
       w.postMessage({ c, formulas, segments })

@@ -33,6 +33,38 @@ export async function checkWorkspace(browser, url) {
   try {
     await page.goto(url)
     await done()
+    const key = (k) => page.keyboard.press(k)
+    const cursor = async () => Number(await page.locator('.step-label b').innerText())
+    for (const [k, expected] of [
+      ['ArrowLeft', 299],
+      ['Shift+ArrowLeft', 289],
+      ['PageUp', 189],
+      ['Home', 0],
+      ['Shift+ArrowRight', 10],
+      ['PageDown', 110],
+      ['End', 300],
+    ]) {
+      await key(k)
+      assert.equal(await cursor(), expected, k)
+    }
+    await key('g')
+    await page.getByRole('spinbutton', { name: 'Jump to step' }).fill('88')
+    await key('Enter')
+    assert.equal(await cursor(), 88)
+    await key('j')
+    await page.waitForFunction(() => Number(document.querySelector('.step-label b').textContent) < 88)
+    await key('k')
+    const paused = await cursor()
+    await key('?')
+    await page.getByRole('dialog', { name: 'Keyboard shortcuts' }).waitFor()
+    await key('End')
+    await key('Escape')
+    assert.equal(await cursor(), paused)
+    await key('3')
+    await key('ArrowDown')
+    assert.equal(await page.getByLabel('Inspect tensor').inputValue(), '1')
+    await key('1')
+    await key('End')
     await size('2 × 2')
     await matches(2, 2)
     await click('Collapse Loss')
@@ -194,6 +226,65 @@ export async function checkWorkspace(browser, url) {
       accuracy,
       [...accuracy].sort((a, b) => b - a),
     )
+    await click('Playground')
+    await key('p')
+    await page.getByLabel('Preset topic').selectOption('Spike timing')
+    await click('CIFAR-10 · Move one parameter')
+    await page.locator('.run-title', { hasText: 'Run 07' }).waitFor()
+    await done()
+    await page.locator('.image-grid canvas').first().waitFor()
+    assert.equal(await page.locator('.image-grid canvas').count(), 10)
+    await click('Timing lab')
+    await click('Test shifts')
+    const results = page.locator('.timing-lab tbody tr')
+    await results.first().waitFor()
+    assert.equal(await results.count(), 5)
+    assert.equal(await page.locator('.timing-lab tbody .exact').count(), 4)
+    const level = page.getByLabel('Rise threshold')
+    await level.selectOption('20%')
+    assert.equal(await results.first().locator('td').nth(1).innerText(), 'No hit')
+    await level.selectOption('10%')
+    assert.equal(await results.first().locator('td').nth(1).innerText(), '276')
+    await page.getByLabel('Intervention', { exact: true }).selectOption('Matched control')
+    await click('Test shifts')
+    await results.first().waitFor()
+    assert.deepEqual(
+      await page.locator('.timing-lab tbody td:nth-child(3)').allTextContents(),
+      Array(5).fill('0'),
+    )
+    await click('Close')
+    await click('Teacher')
+    assert.equal(await page.getByTitle('Objective and schedule').innerText(), 'Cross-entropy')
+    await preset.selectOption('Can we cancel the oscillation?')
+    await page.locator('.run-title', { hasText: 'Run 08' }).waitFor()
+    await done()
+    await click('Timing lab')
+    await click('Test controls')
+    await results.first().waitFor()
+    assert.deepEqual(await page.locator('.timing-lab tbody td:first-child').allTextContents(), [
+      'Untreated',
+      'Cancel',
+      'Half step',
+    ])
+    await click('Close')
+    await page.getByLabel('Steps', { exact: true }).fill('76')
+    await key('Escape')
+    await key('Control+Enter')
+    await page.locator('.run-title', { hasText: 'Run 09' }).waitFor()
+    await done()
+    await key('t')
+    await page.getByLabel('Additional steps').fill('44')
+    await click('Continue training')
+    await done()
+    await page.locator('.step-label b', { hasText: '120' }).waitFor()
+    await click('Timing lab')
+    assert.deepEqual(await page.locator('.timing-lab .lab-numbers b').allTextContents(), [
+      '78',
+      '86',
+      '88',
+      '88',
+    ])
+    await click('Close')
     assert.deepEqual(errors, [])
     console.log('Panel sizes, saved preferences, preset runs, sweep preview and mobile settings passed')
   } finally {

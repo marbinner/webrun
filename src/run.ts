@@ -80,7 +80,7 @@ export function extendRun(r: Run, c: Config): Run {
     error: undefined,
     ancestry: [...(r.ancestry ?? []), { stop, c: r.c, path: r.path }],
     rows: r.rows.slice(),
-    states: r.states.slice(),
+    states: r.states.map((s) => (s.monitor ? { t: s.t, buf: s.buf } : s)),
   }
 }
 export function combineProfile(before: Profile | undefined, current: Profile) {
@@ -110,7 +110,11 @@ export function forkRun(id: number, c: Config, parent: Run, from: State) {
 export function rememberRun(old: Run[], run: Run, traceBytes: number, parent?: Run) {
   let size = run.c.record === 'Full' ? traceBytes : Math.min(traceBytes, limits.checkpoints)
   const retained = old.filter((previous, i) => {
-    size += previous.states.reduce((sum, s) => sum + s.buf.byteLength, 0)
+    size += previous.states.reduce(
+      (sum, s) =>
+        sum + s.buf.byteLength + (s.direction?.byteLength ?? 0) + 5 * (s.monitor?.q.byteLength ?? 0),
+      0,
+    )
     return previous === parent || (i < limits.recentRuns - 1 && size <= limits.recentHistory)
   })
   return [run, ...retained]

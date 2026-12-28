@@ -19,12 +19,21 @@ uv pip install --python /tmp/webrun-torch/bin/python 'torch==2.8.0+cpu' numpy \
 VERBOSE=1 node tests/reference.mjs
 ```
 
-Four small graphs cover all 23 operations, including shared inputs,
+Four small graphs cover 23 operations, including shared inputs,
 attention, token convolution and normalization. The suite compares each
 node's forward value and adjoint, a Hessian-vector product and the largest
 algebraic eigenvalue against an explicitly constructed dense Hessian.
 A binary model exercises SGD, AdamW, RMSProp and AdaGrad for 240 steps at
 two learning rates. Separate cases check BF16, FP16 and both FP8 casts.
+
+The [image and timing tests](../tests/studies.mjs) check the ten-class
+losses directly from logits. They compare gradients and Hessian-vector
+products with central differences in FP64 across MLP, CNN and transformer
+graphs, including GELU. The timing test resumes the detector before the
+alarm, compares every untreated loss to the original run and checks
+the four requested shifts, matched edit norms and common noise draws.
+The [browser tests](../tests/browser.mjs) compare WebGPU and WASM losses
+and gradient norms on ten-class models when a GPU adapter is available.
 
 The [test](../tests/reference.mjs) accepts an absolute difference of
 at most `tolerance × (1 + |reference|)`.

@@ -1,3 +1,4 @@
+import { analyze } from './stability'
 import { type Axes, type Config, type Field, base, expand, full, pilot, limits } from './config'
 import { validate } from './graph'
 import { type Run, makeRun } from './run'
@@ -10,6 +11,10 @@ export const scores = [
   'Hessian λmax',
   'Stalled updates',
   'Failure rate',
+  'Peak edge ratio',
+  'Near edge (%)',
+  'First 10% rise',
+  'Absolute forecast error',
   'Paired Δ loss',
 ] as const
 export type Score = (typeof scores)[number]
@@ -40,6 +45,20 @@ function value(r: Run, score: string) {
       return m.grad
     case 'Hessian λmax':
       return m.lambda
+    case 'Peak edge ratio': {
+      const s = analyze(r)
+      return s.peak == null ? undefined : s.ratios[s.peak]
+    }
+    case 'Near edge (%)': {
+      const fraction = analyze(r).near
+      return fraction == null ? undefined : 100 * fraction
+    }
+    case 'First 10% rise':
+      return analyze(r).event
+    case 'Absolute forecast error': {
+      const err = analyze(r).error
+      return err == null ? undefined : Math.abs(err)
+    }
     case 'Stalled updates':
       return m.stalled
     default:
@@ -116,6 +135,18 @@ export function estimateSweep(configs: Config[]) {
     bytes = 0
   for (const c of configs) {
     const key = JSON.stringify([
+      c.dataset,
+      c.resolution,
+      c.timing,
+      c.timing === 'Monitor' && [
+        c.batch,
+        c.momentum,
+        c.decay,
+        c.schedule,
+        c.gradFormat,
+        c.actFormat,
+        c.backend,
+      ],
       c.model,
       c.width,
       c.depth,
@@ -138,7 +169,7 @@ export function estimateSweep(configs: Config[]) {
       shapes.set(key, shape)
       peak = Math.max(peak, g.bytes + g.probeBytes)
     }
-    values += c.steps * (shape.layers + 12)
+    values += c.steps * (shape.layers + (c.timing === 'Monitor' ? 15 : 12))
     bytes += 2 * shape.stateBytes
     if (values > limits.sweepValues)
       throw Error('This history is too large. Reduce steps or split the sweep.')

@@ -398,7 +398,8 @@ function Results({
                       disabled={!r.done || !!r.error || busy || r.legacy}
                       onClick={() => inspect(r)}
                     >
-                      {r.states.at(-1)?.t === r.c.steps ? 'Open' : 'Replay'} <ArrowRight />
+                      {r.c.timing !== 'Monitor' && r.states.at(-1)?.t === r.c.steps ? 'Open' : 'Replay'}{' '}
+                      <ArrowRight />
                     </button>
                     <button
                       className="icon trial-setup"

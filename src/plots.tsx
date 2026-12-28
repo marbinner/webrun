@@ -97,7 +97,7 @@ export function Panel({
   const [big, setBig] = useState(false)
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setBig(false)
+      if (e.key === 'Escape' && !document.querySelector('dialog[open],.popover')) setBig(false)
     }
     if (big) window.addEventListener('keydown', esc)
     return () => window.removeEventListener('keydown', esc)
@@ -365,7 +365,14 @@ function latestPoint(points: number[][], focus: number) {
   return lo ? points[lo - 1][0] : -1
 }
 
-function plotGeometry(series: Series[], log: boolean, steps: number, w: number, h: number) {
+function plotGeometry(
+  series: Series[],
+  log: boolean,
+  steps: number,
+  w: number,
+  h: number,
+  fitY: boolean,
+) {
   const transform = (value: number) => (log ? Math.log10(value) : value)
   let max = -Infinity,
     min = Infinity
@@ -385,7 +392,7 @@ function plotGeometry(series: Series[], log: boolean, steps: number, w: number, 
     max = 1
     min = 0
   }
-  if (!log && min > 0) min = 0
+  if (!fitY && !log && min > 0) min = 0
   if (min === max) {
     const margin = Math.max(1, Math.abs(max) * 0.1)
     max += margin
@@ -421,6 +428,7 @@ export function Plot({
   action,
   annotation,
   initialLog = false,
+  fitY = false,
 }: {
   title: string
   info: string
@@ -433,6 +441,7 @@ export function Plot({
   action?: ReactNode
   annotation?: ReactNode
   initialLog?: boolean
+  fitY?: boolean
 }) {
   const { ref, w, h } = useSize()
   const [scale, set] = useState(initialLog ? 'Log' : 'Linear')
@@ -441,8 +450,8 @@ export function Plot({
   const transform = (y: number) => (log ? Math.log10(y) : y)
   const closed = useTile()?.closed
   const { empty, yr, left, right, top, bottom, x, y, xTicks, paths } = useMemo(
-    () => plotGeometry(closed ? [] : series, log, steps, w, h),
-    [series, log, steps, w, h, closed],
+    () => plotGeometry(closed ? [] : series, log, steps, w, h, fitY),
+    [series, log, steps, w, h, closed, fitY],
   )
   const lines = paths.map((line) => {
     const at = latestPoint(line.points, focus)
@@ -603,6 +612,14 @@ export function Options({
   select: (s: string) => void
 }) {
   const [open, set] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') set(false)
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [open])
   return (
     <div className="popover-anchor">
       <button title={label} className="icon" onClick={() => set(!open)}>

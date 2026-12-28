@@ -37,6 +37,8 @@ Start with the [local setup](../README.md#develop-locally). The browser runs the
 
 - The WASM backward pass reuses exact activation outputs. If an activation was rounded, differentiate from the original input. Keep each dot product in its original accumulation order when changing the matrix loops.
 - [GPU training](../src/train-gpu.ts) reuses a single WASM graph to initialize and validate compatible lanes. Only GPU buffers hold the active optimizer states. Any new option that changes the graph or precision must be part of the batch key. The final training command includes layer offsets for one reduction dispatch per step.
+- [Image inputs](../src/images.ts) use [versioned packs](datasets.md). Keep data layout, input widths, class targets and output widths consistent across Graph, the WASM feed and the GPU sample buffer.
+- [Timing](../src/timing.ts) evaluates a forecast before consuming the current gradient. Only the first alarm retains its direction. A terminal checkpoint may hold the rolling window to resume an unfinished search. Branches run on independent copies in a [worker](../src/timing.worker.ts).
 - [Dataset caching](../src/data.ts) assumes sample arrays are read-only. Include every new sampling option in the cache key. The model seed affects the batch order separately.
 - [Inspection](../src/inspect.ts) keeps one source checkpoint. Forward scrubbing reuses replayed updates. Rewind reloads the source state. Replacing a checkpoint or crossing a training phase sends fresh state. Computing a decision surface invalidates the tensor summary.
 - Charts cache complete paths separately from the focus marker. Append rows in order and replace the rows array when changing existing points. The dashboard uses both identity and length to detect new data.
@@ -46,7 +48,7 @@ Start with the [local setup](../README.md#develop-locally). The browser runs the
 The domain suite validates each preset and expands its comparison through
 the sweep editor's text format. The engine tests train every starting configuration.
 Run `WEBRUN_PRESETS=1 node tests/engine.mjs` after building WASM to train all
-381 sweep trials with their configured validation and Hessian probes.
+535 sweep trials with their configured validation and Hessian probes.
 
 Run `npm run check` for formatting, TypeScript and Rust lint checks. Run `node tests/domain.mjs` for sweep planning and run history without a browser. Run `npm test` for the production build, numerical references and browser checks. The [extended checks](../README.md#verify-and-publish) exercise a real GPU and the full sweep matrix.
 

@@ -1,3 +1,5 @@
+import type { Reading, MonitorState } from './timing'
+import { imageSets, imagePreview, prepareImages, type Images } from './images'
 import { Op, isBatched, BufferKind, checkpointBlocks, optimizerCodes } from './abi'
 import { data, rng, batchIDs, type Point } from './data'
 import { type Config, master, storageFormat, lrAt, limits } from './config'
@@ -21,10 +23,11 @@ interface Wasm {
 }
 let module: Promise<WebAssembly.Module>
 export type Floats = Float32Array | Float64Array
-export type State = { t: number; buf: Floats }
+export type State = { t: number; buf: Floats; direction?: Float64Array; monitor?: MonitorState }
 export type Row = {
   t: number
   loss: number
+  signal?: Reading
   grad: number
   layers: number[]
   stalled: number
@@ -36,7 +39,7 @@ export type Row = {
   iters?: number
   probePath?: string
 }
-export type Surface = { t: number; surface: Float32Array; side: number }
+export type Surface = { t: number; surface: Float32Array; side: number; pixels?: Uint8Array }
 export type View = {
   t: number
   loss: number
@@ -58,6 +61,7 @@ export async function machine(c: Config, start?: State) {
     if (!r.ok) throw Error('Missing engine.wasm. Run npm run wasm.')
     return WebAssembly.compile(await r.arrayBuffer())
   })
+  await prepareImages(c)
   const w = (await WebAssembly.instantiate(await module)).exports as unknown as Wasm
   return new Machine(c, w, start)
 }
@@ -71,8 +75,8 @@ export function interval(c: Config, g: Graph) {
 }
 export class Machine {
   graph: Graph
-  train: readonly Point[]
-  test: readonly Point[]
+  train: readonly Point[] | Images
+  test: readonly Point[] | Images
   Array: typeof Float32Array | typeof Float64Array
   format: number
   kinds: readonly BufferKind[]
@@ -87,8 +91,9 @@ export class Machine {
     this.Array = c.precision === 'FP64' ? Float64Array : Float32Array
     this.format = storageFormat(c.precision)
     this.kinds = checkpointBlocks(master(c.precision))
-    this.train = data(c)
-    this.test = data(c, true)
+    const images = imageSets(c)
+    this.train = images?.train ?? data(c)
+    this.test = images?.test ?? data(c, true)
     if (c.optimizer === 'Custom') this.custom = customUpdate(c.update)
     w.reset(+(this.Array === Float64Array), storageFormat(c.actFormat), storageFormat(c.gradFormat))
     w.precision(master(c.precision) ? 1 : c.precision === 'BF16 stochastic' ? 2 : 0, c.seed)
@@ -128,8 +133,9 @@ export class Machine {
   selectLane(c: Config) {
     if (this.c === c) return
     this.c = c
-    this.train = data(c)
-    this.test = data(c, true)
+    const images = imageSets(c)
+    this.train = images?.train ?? data(c)
+    this.test = images?.test ?? data(c, true)
     this.w.precision(master(c.precision) ? 1 : c.precision === 'BF16 stochastic' ? 2 : 0, c.seed)
   }
 
@@ -166,10 +172,19 @@ export class Machine {
       }
     }
   }
-  feed(points: readonly Point[], ids?: readonly number[], count = points.length) {
+  feed(points: readonly Point[] | Images, ids?: readonly number[], count = points.length) {
     const n = ids?.length ?? count
     const x = this.view(this.graph.nodes[0], BufferKind.Value, n),
       y = this.view(this.graph.nodes[1], BufferKind.Value, n)
+    if ('rows' in points) {
+      y.fill(0)
+      for (let i = 0; i < n; i++) {
+        const j = ids ? ids[i] : i
+        x.set(points.rows[j], i * points.shape.features)
+        y[i * 10 + (points.ids[j] % 10)] = 1
+      }
+      return
+    }
     for (let i = 0; i < n; i++) {
       const [a, b, z] = points[ids ? ids[i] : i]
       x[i * 2] = a
@@ -182,9 +197,9 @@ export class Machine {
     this.feed(this.train, ids)
     return this.w.run(ids.length, this.graph.nodes.length - 1, 1)
   }
-  update(t: number) {
+  update(t: number, rateScale = 1) {
     const c = this.c,
-      lr = lrAt(c, t)
+      lr = lrAt(c, t) * rateScale
     if (!this.custom)
       return this.w.step(
         optimizerCodes[c.optimizer as keyof typeof optimizerCodes],
@@ -227,11 +242,18 @@ export class Machine {
     if (final || row.t % c.valid === 0 || row.t === c.steps) {
       const started = performance.now()
       this.feed(this.test)
-      row.val = this.w.run(c.size, graph.nodes.length - 1, 0)
+      const size = this.test.length
+      row.val = this.w.run(size, graph.nodes.length - 1, 0)
       let correct = 0
-      const logits = this.view(graph.nodes[graph.output], BufferKind.Value, c.size)
-      for (let j = 0; j < c.size; j++) correct += Number(+(logits[j] > 0) === this.test[j][2])
-      row.acc = correct / c.size
+      const logits = this.view(graph.nodes[graph.output], BufferKind.Value, size)
+      if ('rows' in this.test) {
+        for (let i = 0; i < size; i++) {
+          let best = 0
+          for (let k = 1; k < 10; k++) if (logits[i * 10 + k] > logits[i * 10 + best]) best = k
+          if (best === this.test.ids[i] % 10) correct++
+        }
+      } else for (let j = 0; j < size; j++) correct += Number(+(logits[j] > 0) === this.test[j][2])
+      row.acc = correct / size
       if (stats) stats.validate += performance.now() - started
     }
     if (!skipProbe && c.probe && (final || row.t % c.probe === 0 || row.t === c.steps)) {
@@ -268,6 +290,12 @@ export class Machine {
 
   decisionSurface(t: number): Surface {
     const { c, graph } = this
+    if ('rows' in this.test) {
+      this.feed(this.test, undefined, 10)
+      this.w.run(10, graph.output, 0)
+      const surface = Float32Array.from(this.view(graph.nodes[graph.output], BufferKind.Value, 10))
+      return { t, side: this.test.shape.original, surface, pixels: imagePreview(c, this.test) }
+    }
     // Bound the cost of decision-boundary evaluation on very large graphs.
     const side = graph.count > 1e6 ? 18 : graph.count > 150000 ? 38 : graph.count > 20000 ? 64 : 104
     const field = new Float32Array(side * side)

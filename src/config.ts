@@ -1,3 +1,4 @@
+import { imageNames } from './images'
 import { activationOps, optimizerCodes, storageCodes } from './abi'
 
 // Memory limits use decimal bytes, matching the units in the settings and sweep editors.
@@ -13,7 +14,8 @@ export const limits = {
   sweepValues: 25e6,
 } as const
 
-export const datasets = ['Moons', 'Circles', 'Spirals', 'XOR', 'Teacher']
+export const synthetic = ['Moons', 'Circles', 'Spirals', 'XOR', 'Teacher']
+export const datasets = [...synthetic, ...imageNames]
 export const models = ['MLP', 'Residual', 'Linear', 'Deep linear', 'CNN', 'Transformer', 'Custom']
 export const acts = Object.keys(activationOps)
 export const optims = Object.keys(optimizerCodes)
@@ -52,6 +54,8 @@ export function precisionInfo(p: string) {
   )
 }
 export const registry = {
+  timing: { title: 'Spike detector', options: ['Off', 'Monitor'] },
+  resolution: { title: 'Image size', options: ['Quarter', 'Half', 'Native'] },
   dataset: { title: 'Dataset', options: datasets },
   model: { title: 'Architecture', options: models },
   width: { title: 'Width', min: 1, max: 4096, int: true },
@@ -70,7 +74,7 @@ export const registry = {
   dataSeed: { title: 'Data seed', min: 0, max: 99999999, int: true },
   init: { title: 'Initialization', options: ['Xavier', 'He', 'Normal'] },
   scale: { title: 'Init scale', min: 0.001, max: 10 },
-  loss: { title: 'Objective', options: ['Cross-entropy', 'MSE', 'Custom'] },
+  loss: { title: 'Objective', options: ['Cross-entropy', 'MSE', 'Half-squared', 'Custom'] },
   schedule: { title: 'Schedule', options: ['Constant', 'Cosine', 'Linear'] },
   backend: { title: 'Device', options: ['Auto', 'WASM', 'WebGPU'] },
   record: { title: 'Recording', options: ['Auto', 'Full', 'Checkpoints', 'Replay'] },
@@ -85,6 +89,8 @@ export const registry = {
 export type Field = keyof typeof registry
 export const base = {
   dataset: 'Moons',
+  resolution: 'Half',
+  timing: 'Off',
   model: 'MLP',
   width: 32,
   depth: 2,
@@ -118,6 +124,13 @@ export const base = {
   update: 'lr * (g + decay * w)',
 }
 export type Config = typeof base
+export function withDataset(c: Config, dataset: string): Config {
+  const image = imageNames.includes(dataset)
+  const tenOutputs = base.graph.replace('dense(h2, 1)', 'dense(h2, 10)')
+  const graph = [base.graph, tenOutputs].includes(c.graph) ? (image ? tenOutputs : base.graph) : c.graph
+  const loss = !image && c.loss === 'Half-squared' ? 'Cross-entropy' : c.loss
+  return { ...c, dataset, graph, loss }
+}
 export function checked(o: unknown): Config {
   if (!o || typeof o !== 'object' || Array.isArray(o)) throw Error('Expected an experiment object')
   const c = { ...base, ...o }

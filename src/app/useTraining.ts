@@ -140,8 +140,22 @@ export function useTraining(
         saveCheckpoint(r).then(onCheckpoint).catch(storageError)
       repaint()
     }
+    // A fork or a new rate needs a fresh update filter. Retain
+    // the running minimum and any earlier alarm or event in the prefix.
+    let forkMinimum: number | undefined
+    if (start && previous?.c.lr !== list[0].c.lr && list[0].c.timing === 'Monitor') {
+      forkMinimum = Infinity
+      for (const row of list[0].rows) {
+        forkMinimum = Math.min(forkMinimum, row.loss)
+        if (row.signal?.alarm || row.loss >= 1.1 * forkMinimum) {
+          forkMinimum = undefined
+          break
+        }
+      }
+      start = { t: start.t, buf: start.buf }
+    }
     runner.postMessage({
-      list: list.map(({ id, c }) => ({ id, c, keep })),
+      list: list.map(({ id, c }) => ({ id, c, keep, forkMinimum })),
       sweep: isSweep,
       start,
       priorityCount,

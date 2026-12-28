@@ -1,3 +1,4 @@
+import { imageShape } from './images'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowRight, Eye, Grid2x2, Play, Search } from 'lucide-react'
 import { names } from './app/RunList'
@@ -60,6 +61,7 @@ function Preview({
   back,
 }: Actions & { experiment: Experiment; back: () => void }) {
   const c = e.config
+  const shape = imageShape(c)
   const count = Object.values(e.axes).reduce((n, axis) => n * axis.length, 1)
   return (
     <div className="preset-preview">
@@ -73,12 +75,15 @@ function Preview({
             <h2>{e.title}</h2>
             <p>{e.question}</p>
           </div>
-          <TrainingPoints c={c} />
+          {!shape && <TrainingPoints c={c} />}
         </div>
         <dl className="preset-config">
           <dt>Data</dt>
           <dd>
-            {names[c.dataset]} · {c.size} samples · noise {c.noise}
+            {names[c.dataset]} · {c.size} samples ·{' '}
+            {shape
+              ? shape.side + ' × ' + shape.side + ' × ' + shape.channels + ' · 10 classes'
+              : 'noise ' + c.noise}
           </dd>
           <dt>Network</dt>
           <dd>
@@ -113,12 +118,18 @@ function Preview({
           </dd>
           <dt>Hessian</dt>
           <dd>
-            Every {c.probe} steps · {c.probeSize || c.size} samples
+            {c.probe ? 'Every ' + c.probe + ' steps · ' + (c.probeSize || c.size) + ' samples' : 'Off'}
           </dd>
         </dl>
         {c.model === 'Custom' && <pre>{c.graph}</pre>}
         <h3>What to watch</h3>
         <p>{e.watch}</p>
+        {c.timing === 'Monitor' && (
+          <p>
+            After an alarm, open <b>Timing lab</b> and choose{' '}
+            <b>{e.lab === 'Cancellation' ? 'Test controls' : 'Test shifts'}</b>.
+          </p>
+        )}
         <div className="preset-sweep">
           <h3>
             <Grid2x2 /> Matched sweep <small>{count} trials</small>
@@ -157,10 +168,15 @@ export default function ExperimentLibrary({
 }) {
   const [query, search] = useState('')
   const [choice, choose] = useState(initial)
+  const [topicFilter, setTopic] = useState('')
   const [detail, showDetail] = useState(false)
   const terms = query.trim().toLowerCase().split(/\s+/)
   const matches = searchable
-    .filter((item) => terms.every((word) => item.text.includes(word)))
+    .filter(
+      (item) =>
+        (!topicFilter || topicFilter === item.experiment.topic) &&
+        terms.every((word) => item.text.includes(word)),
+    )
     .map((item) => item.experiment)
   // Prefer a title match over words scattered through the guide or dataset name.
   const selected =
@@ -189,6 +205,20 @@ export default function ExperimentLibrary({
               onChange={(e) => filter(e.target.value)}
             />
           </label>
+          <select
+            className="preset-topic"
+            aria-label="Preset topic"
+            value={topicFilter}
+            onChange={(e) => {
+              setTopic(e.target.value)
+              filter('')
+            }}
+          >
+            <option value="">All topics</option>
+            {topics.map((topic) => (
+              <option key={topic}>{topic}</option>
+            ))}
+          </select>
           <div className="preset-key">
             <Play /> {actions.busy ? 'Training in progress' : 'Select to run'}
             <span className="spacer" />

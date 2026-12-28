@@ -4,6 +4,7 @@ import { type Config, type Field, checked, precisionInfo } from './config'
 import { download } from './export'
 import { compact, bytes } from './format'
 import { validate, graphOperations } from './graph'
+import { imageShape, validationSize } from './images'
 import { Hint } from './plots'
 import { Modal, type Change, Numeric, FieldBox } from './ui'
 
@@ -36,6 +37,7 @@ export function Advanced({
       .map((l) => l.split('=')[0].trim())
       .filter((name) => name && name !== 'out'),
   ]
+  const image = imageShape(c)
   const group = (keys: Field[]) => (
     <div className="formgrid">
       {keys.map((k) => (
@@ -68,7 +70,7 @@ export function Advanced({
     set({
       ...c,
       model: 'Custom',
-      graph: [...parts, id + ' = ' + expr, 'out = dense(' + id + ', 1)'].join('\n'),
+      graph: [...parts, id + ' = ' + expr, 'out = dense(' + id + (image ? ', 10)' : ', 1)')].join('\n'),
     })
     setA(id)
   }
@@ -106,11 +108,23 @@ export function Advanced({
             {tab === 'Data' && (
               <>
                 <h4>Data & initialization</h4>
-                {group(['dataset', 'size', 'noise', 'dataSeed', 'init', 'scale'])}
-                <p>
-                  Training and validation have the same sample count and independent splits. The data
-                  seed keeps them fixed when the training seed changes.
-                </p>
+                {group(['dataset', 'size', image ? 'resolution' : 'noise', 'dataSeed', 'init', 'scale'])}
+                {image ? (
+                  <p>
+                    {image.original} × {image.original} {image.channels === 3 ? 'RGB' : 'grayscale'} →{' '}
+                    {image.side} × {image.side} inputs.{' '}
+                    {image.pool > 1 ? image.pool + ' × ' + image.pool + ' average pooling. ' : ''}
+                    Standardized per channel with training statistics. {c.size} training examples and{' '}
+                    {validationSize(c)} disjoint validation examples drawn by data seed from the original
+                    training split. Labels cycle through all ten classes. The official test set stays
+                    untouched.
+                  </p>
+                ) : (
+                  <p>
+                    Training and validation use independent samples. The data seed keeps them fixed when
+                    the training seed changes.
+                  </p>
+                )}
               </>
             )}
             {tab === 'Learning' && (
@@ -173,15 +187,19 @@ export function Advanced({
             {tab === 'Recording' && (
               <>
                 <h4>History & measurements</h4>
-                {group(['record', 'valid', 'probe', 'probeSize', 'iters'])}
+                {group(['record', 'valid', 'probe', 'probeSize', 'iters', 'timing'])}
+                <p>
+                  Monitor the first 10% loss rise from initialization using past updates. Requires fixed
+                  full-batch SGD without momentum or decay, FP32 or FP64, and a constant rate on WASM.
+                </p>
                 <p>
                   Use 0 for full probe samples or 0 for Hessian frequency to disable it. Full stores
                   every parameter and optimizer state up to 256 MB. Auto can use periodic checkpoints.
                   Inspected tensors are recomputed from the nearest state.
                 </p>
                 <p>
-                  For GPU training, FP32 curvature probes use WebGPU when they fit the memory budget.
-                  Select FP64 probe arithmetic for a WASM reference.
+                  For binary GPU training, FP32 curvature probes use WebGPU when they fit the memory
+                  budget. Image classifiers and FP64 probes use WASM.
                 </p>
               </>
             )}
@@ -189,7 +207,9 @@ export function Advanced({
               <>
                 <h4>
                   Graph builder{' '}
-                  <Hint text="Append operations to the model. The output is a single logit." />
+                  <Hint
+                    text={image ? 'Use ten output logits, one per class.' : 'Use one output logit.'}
+                  />
                 </h4>
                 {group(
                   c.model === 'Custom' || c.model === 'Linear'
@@ -258,7 +278,7 @@ export function Advanced({
                 />
                 <p>
                   Each line names a tensor. Combine earlier tensors with add or mul to make branches.
-                  Finish with out = dense(source, 1).
+                  Finish with out = dense(source, {image ? 10 : 1}).
                 </p>
               </>
             )}

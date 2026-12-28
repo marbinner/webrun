@@ -14,8 +14,10 @@ import {
 } from 'lucide-react'
 import { createRoot } from 'react-dom/client'
 import { Advanced } from './advanced'
-import { Dashboard, Timeline } from './app/Dashboard'
-import { Header, type Tab } from './app/Header'
+import { Dashboard } from './app/Dashboard'
+import { Timeline } from './app/Timeline'
+import { Shortcuts, useKeys } from './app/shortcuts'
+import { Header, tabs, type Tab } from './app/Header'
 import { RunList, names } from './app/RunList'
 import { useInspection } from './app/useInspection'
 import { type Metric, useTrace } from './app/useTrace'
@@ -89,7 +91,7 @@ function App() {
   const [design, setDesign] = useState<{ version: number; initial?: Experiment }>({ version: 0 })
   const draftPreset = useMemo(() => presetFor(c), [c])
   const [step, seek] = useState<number | null>(null),
-    [playing, play] = useState(false),
+    [playing, play] = useState<false | 1 | -1>(false),
     [node, setNode] = useState(0)
   const serial = useRef(0)
   const run = runs.find((r) => r.id === active) ?? runs[0],
@@ -99,6 +101,10 @@ function App() {
   const max = run ? last(run) : 0,
     t = Math.min(max, step ?? max)
   const go = (value: number) => {
+    play(false)
+    move(value)
+  }
+  const move = (value: number) => {
     seek(value >= max ? null : Math.max(0, value))
   }
   const [mobileConfig, setMobileConfig] = useState(false)
@@ -275,7 +281,7 @@ function App() {
       say('Stop the active job or wait for completion before replaying.')
       return
     }
-    if (r.states.at(-1)?.t === r.c.steps) {
+    if (r.c.timing !== 'Monitor' && r.states.at(-1)?.t === r.c.steps) {
       loadSaved({ ...r, c: { ...r.c, record: 'Replay' } })
       say('Opened saved sweep checkpoints and measurements.')
       return
@@ -310,43 +316,50 @@ function App() {
     t,
     node,
     tab,
-    playing,
+    playing: !!playing,
     job,
     launch,
     setError,
     close: () => setModal(''),
   })
-  useEffect(() => {
-    function keys(e: KeyboardEvent) {
-      if (modal) return
-      if (e.key === 'Escape') {
+  const chartTab = tab === 'Playground' || tab === 'Graph' || tab === 'Metrics'
+  const canExtend =
+    !busy && run?.done && !run.divergent && !run.error && run.states.at(-1)?.t === max && max < 10000
+  const canFork = !busy && !!run?.states.length && t < 10000
+  function openPanel(name: string) {
+    setMobile(false)
+    setMobileConfig(false)
+    play(false)
+    setTrial(undefined)
+    setModal(name)
+  }
+  const toggleComparison = () => (other ? setCompare(-1) : openPanel('compare'))
+  const free = !mobile && !mobileConfig
+  const inspect = chartTab && free && !!run
+  useKeys(
+    {
+      ...Object.fromEntries(tabs.map(([name], i) => [String(i + 1), () => changeTab(name)])),
+      Escape: () => {
         setMobile(false)
         setMobileConfig(false)
-        return
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-        e.preventDefault()
+        play(false)
+      },
+      'Mod+Enter': () => {
         if (busy) handlePause()
         else if (tab === 'Sweeps')
           document.querySelector<HTMLButtonElement>('#sweep-action .primary')?.click()
-        else if (tab === 'Graph' || tab === 'Playground' || tab === 'Metrics') launch()
-        return
-      }
-      if (
-        mobile ||
-        mobileConfig ||
-        !chartTab ||
-        (e.target as HTMLElement).closest('input,select,textarea,button')
-      )
-        return
-      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-        go(t + (e.key === 'ArrowRight' ? 1 : -1))
-        e.preventDefault()
-      }
-    }
-    window.addEventListener('keydown', keys)
-    return () => window.removeEventListener('keydown', keys)
-  })
+        else if (chartTab) launch()
+      },
+      '?': () => openPanel('shortcuts'),
+      p: free && browsePresets,
+      s: free && (() => openPanel('setup')),
+      r: inspect && (() => openPanel('runs')),
+      c: inspect && toggleComparison,
+      f: inspect && canFork && (() => openPanel('fork')),
+      t: inspect && canExtend && (() => openPanel('extend')),
+    },
+    !modal,
+  )
   async function share() {
     const url = location.href.split('#')[0] + '#' + encodeURIComponent(JSON.stringify(c))
     try {
@@ -366,7 +379,6 @@ function App() {
       label="Run training"
     />
   )
-  const chartTab = tab === 'Playground' || tab === 'Graph' || tab === 'Metrics'
   const dirty = useMemo(() => JSON.stringify(current) !== JSON.stringify(c), [current, c])
   return (
     <div className="app">
@@ -383,13 +395,9 @@ function App() {
         hasGPU={hasGPU}
         run={run}
         presets={browsePresets}
-        setup={() => {
-          setTrial(undefined)
-          setMobile(false)
-          play(false)
-          setModal('setup')
-        }}
-        precision={() => setModal('Precision')}
+        setup={() => openPanel('setup')}
+        shortcuts={() => openPanel('shortcuts')}
+        precision={() => openPanel('Precision')}
         share={share}
       />
 
@@ -455,7 +463,12 @@ function App() {
                 <span>Experiment</span>
                 {dirty && <i className="dirty" />}
               </button>
-              <button className="run-title" title="Switch runs" onClick={() => setModal('runs')}>
+              <button
+                className="run-title"
+                title="Switch runs (R)"
+                aria-keyshortcuts="R"
+                onClick={() => openPanel('runs')}
+              >
                 {runName(run.id)}
                 <ChevronDown />
               </button>
@@ -498,30 +511,22 @@ function App() {
                 )}
                 <button
                   className="secondary extend-button"
-                  disabled={
-                    busy ||
-                    !run.done ||
-                    run.divergent ||
-                    !!run.error ||
-                    run.states.at(-1)?.t !== max ||
-                    max >= 10000
-                  }
+                  disabled={!canExtend}
+                  aria-keyshortcuts="T"
                   title={
                     max >= 10000
                       ? 'This run has reached the 10,000 step limit'
-                      : 'Resume from the final checkpoint'
+                      : 'Resume from the final checkpoint (T)'
                   }
-                  onClick={() => {
-                    play(false)
-                    setModal('extend')
-                  }}
+                  onClick={() => openPanel('extend')}
                 >
                   <StepForward />
                   Train more
                 </button>
                 <button
                   className={'secondary ' + (other ? 'highlight' : '')}
-                  onClick={() => (other ? setCompare(-1) : setModal('compare'))}
+                  aria-keyshortcuts="C"
+                  onClick={toggleComparison}
                 >
                   <GitCompare />
                   {other ? runName(other.id) : 'Compare'}
@@ -529,11 +534,9 @@ function App() {
                 </button>
                 <button
                   className="secondary"
-                  disabled={busy || !run.states.length || t === 10000}
-                  onClick={() => {
-                    play(false)
-                    setModal('fork')
-                  }}
+                  disabled={!canFork}
+                  aria-keyshortcuts="F"
+                  onClick={() => openPanel('fork')}
                 >
                   <GitFork />
                   Fork
@@ -559,6 +562,7 @@ function App() {
             ) : tab === 'Graph' ? (
               <Inspector
                 graph={g}
+                enabled={inspect && !modal}
                 run={run}
                 step={t}
                 node={node}
@@ -578,7 +582,15 @@ function App() {
                 onVisibility={setSurfaceVisible}
               />
             )}
-            <Timeline t={t} max={max} select={go} playing={playing} toggle={() => play((v) => !v)} />
+            <Timeline
+              t={t}
+              max={max}
+              select={go}
+              advance={move}
+              playing={playing}
+              play={play}
+              enabled={inspect && !modal}
+            />
           </main>
         )}
         <div style={{ display: tab === 'Sweeps' ? 'contents' : 'none' }}>
@@ -649,6 +661,7 @@ function App() {
           </main>
         )}
       </div>
+      {modal === 'shortcuts' && <Shortcuts close={() => setModal('')} />}
       {modal === 'presets' && (
         <Suspense
           fallback={
@@ -717,11 +730,9 @@ function App() {
                 </p>
                 <button
                   className="primary"
-                  disabled={busy || !run.states.length || t === 10000}
-                  onClick={() => {
-                    play(false)
-                    setModal('fork')
-                  }}
+                  disabled={!canFork}
+                  aria-keyshortcuts="F"
+                  onClick={() => openPanel('fork')}
                 >
                   <GitFork />
                   Fork current run

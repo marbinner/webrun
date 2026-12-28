@@ -1,4 +1,5 @@
 import { memo, useState, useMemo } from 'react'
+import { imageShape, validationSize } from './images'
 import { Pin, PinOff, Download } from 'lucide-react'
 import { Op, ops } from './abi'
 import { type Config, precisionInfo, lrAt, master } from './config'
@@ -43,10 +44,16 @@ function expression(g: Graph, p: Tensor) {
     [Op.SOFTMAX]: tex`\operatorname{softmax}(${a})`,
     [Op.SCORES]: tex`${a}\,${b}^{\top}/\sqrt{${g.nodes[p.from[0]]?.cols}}`,
     [Op.MIX]: tex`${a}\,${b}`,
-    [Op.POOL]: tex`\operatorname{mean}_{\text{tokens}}(${a})`,
+    [Op.POOL]:
+      p.name === 'Class mean'
+        ? tex`\operatorname{mean}_{\text{classes}}(${a})`
+        : tex`\operatorname{mean}_{\text{tokens}}(${a})`,
     [Op.PATCH]: tex`\operatorname{patch}_{3,\,\text{zero}}(${a})`,
     [Op.BCE]: tex`\log(1+e^{${a}})-${b}${a}`,
     [Op.SQUARE]: tex`(${a})^2`,
+    [Op.GELU]: tex`\operatorname{GELU}_{\tanh}(${a})`,
+    [Op.CE]: tex`-${b}^{\top}\log\operatorname{softmax}(${a})`,
+    [Op.HALF_SQUARED]: tex`\tfrac12\|${a}-(${b}-0.1\mathbf1)\|^2`,
     [Op.MEAN]: tex`\operatorname{mean}_{B}(${a})`,
     [Op.NEG]: tex`-${a}`,
     [Op.EXP]: tex`\exp(${a})`,
@@ -111,7 +118,7 @@ function Model({ c, g }: { c: Config; g: Graph }) {
       </h3>
       {dense ? (
         <>
-          <Eq>{tex`h_0=x,\quad d_0=2,\quad ${depth ? 'd_{1:' + depth + '}=' + c.width + ',\\quad ' : ''}d_{${depth + 1}}=1`}</Eq>
+          <Eq>{tex`h_0=x,\quad d_0=${g.nodes[0].cols},\quad ${depth ? 'd_{1:' + depth + '}=' + c.width + ',\\quad ' : ''}d_{${depth + 1}}=${g.nodes[g.output].cols}`}</Eq>
           {residual && <Eq>{tex`h_1=${op}(xW_1+b_1)`}</Eq>}
           {depth > 0 && (
             <Eq>{tex`h_l=${op}(h_{l-1}W_l+b_l)${residual ? '+h_{l-1}' : ''},\quad ${residual ? 2 : 1}\le l\le ${depth}`}</Eq>
@@ -128,7 +135,8 @@ function Model({ c, g }: { c: Config; g: Graph }) {
               {c.model === 'Transformer'
                 ? 'single-head pre-norm attention blocks with learned positions and a 2× feed-forward expansion'
                 : 'width-three convolution layers with zero padding'}{' '}
-              · {c.width} channels · {c.activation} · two tokens with mean pooling.
+              · {c.width} channels · {c.activation} · {imageShape(c)?.side ?? 2}{' '}
+              {imageShape(c) ? 'image rows' : 'tokens'} with mean pooling.
             </p>
           )}
           <Eq>{tex`z=f_\theta(x)=T_{${g.output}}`}</Eq>
@@ -167,12 +175,19 @@ function Specification({ r, draft, step }: { r: Run; draft: boolean; step: numbe
     }
   }, [c])
   if (typeof g === 'string') return <p role="alert">{g}</p>
+  const image = imageShape(c)
   const loss =
-    c.loss === 'Cross-entropy'
-      ? tex`\log(1+e^z)-yz`
-      : c.loss === 'MSE'
-        ? tex`(\sigma(z)-y)^2`
-        : ref(g.nodes.at(-2)!)
+    image && c.loss === 'Cross-entropy'
+      ? tex`-y^\top\log \operatorname{softmax}(z)`
+      : image && c.loss === 'Half-squared'
+        ? tex`\tfrac12\|z-(y-0.1\mathbf1)\|_2^2`
+        : image && c.loss === 'MSE'
+          ? tex`\tfrac{1}{10}\|\operatorname{softmax}(z)-y\|_2^2`
+          : c.loss === 'Cross-entropy'
+            ? tex`\log(1+e^z)-yz`
+            : c.loss === 'MSE'
+              ? tex`(\sigma(z)-y)^2`
+              : ref(g.nodes.at(-2)!)
   const wide = c.precision === 'FP64'
   const scale = num(c.scale)
   const init =
@@ -196,13 +211,32 @@ function Specification({ r, draft, step }: { r: Run; draft: boolean; step: numbe
       )}
       <section>
         <h3>
-          01 · Data <small>{c.dataset} · binary classification</small>
+          01 · Data{' '}
+          <small>
+            {c.dataset} · {image ? '10 classes' : 'binary classification'}
+          </small>
         </h3>
-        <Eq>{tex`x_i\in\mathbb R^{2},\quad y_i\in\{0,1\}`}</Eq>
-        <Eq>{tex`\epsilon_i\sim\mathcal N(0,\sigma_x^2 I_2),\quad \sigma_x=${num(c.noise)}`}</Eq>
+        {image ? (
+          <>
+            <Eq>{tex`x_i\in\mathbb R^{${image.features}},\quad y_i\in\{e_1,\ldots,e_{10}\}`}</Eq>
+            <p>
+              {image.original} × {image.original} → {image.side} × {image.side} × {image.channels}{' '}
+              {image.pool > 1 ? 'by ' + image.pool + ' × ' + image.pool + ' average pooling' : ''}.
+              Standardized by training channel, flattened in row, column, channel order. Data seed{' '}
+              {c.dataSeed}. Disjoint subsets from the official training split.
+            </p>
+          </>
+        ) : (
+          <>
+            <Eq>{tex`x_i\in\mathbb R^{2},\quad y_i\in\{0,1\}`}</Eq>
+            <Eq>{tex`\epsilon_i\sim\mathcal N(0,\sigma_x^2 I_2),\quad \sigma_x=${num(c.noise)}`}</Eq>
+            <p>
+              Additive noise · data seeds {c.dataSeed} and {c.dataSeed + 79219}.
+            </p>
+          </>
+        )}
         <p>
-          {c.size} training and {c.size} validation examples · additive noise · data seeds {c.dataSeed}{' '}
-          and {c.dataSeed + 79219}.{' '}
+          {c.size} training and {validationSize(c)} validation examples.{' '}
           {c.batch === c.size
             ? 'Full batch in dataset order.'
             : 'Shuffled each epoch, carrying batches across epoch boundaries.'}
@@ -284,6 +318,16 @@ function Specification({ r, draft, step }: { r: Run; draft: boolean; step: numbe
               '.'
             : 'Hessian probes disabled.'}
         </p>
+        {c.probe > 0 && c.optimizer === 'SGD' && !c.decay && c.momentum < 1 && (
+          <Eq>{tex`\rho_t=\frac{\eta_t\lambda_{\max}(H_t)}{2(1+\beta)},\quad \beta=${num(c.momentum)}`}</Eq>
+        )}
+        {c.timing === 'Monitor' && (
+          <>
+            <p>Monitor the first loss rise. Forecast up to 32 steps from the first alarm.</p>
+            <Eq>{tex`T=\min\{t:L_t\ge 1.10\min_{0\le i\le t}L_i\}`}</Eq>
+            <Eq>{tex`q_t=\tfrac1{16}(u_{t-1}-3u_{t-2}+3u_{t-3}-u_{t-4})`}</Eq>
+          </>
+        )}
       </section>
       <details>
         <summary>Exact configuration JSON</summary>

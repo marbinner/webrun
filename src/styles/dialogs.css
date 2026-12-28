@@ -278,3 +278,74 @@ dialog .runs small {
     text-align: right;
   }
 }
+.shortcuts {
+  gap: 20px;
+}
+.shortcut-tabs,
+.shortcut-columns {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.shortcut-tabs {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 17px;
+}
+.shortcut-columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+}
+.shortcut-columns h3 {
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+.shortcut-tabs span,
+.shortcut-columns section div {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.shortcut-columns section div {
+  min-height: 35px;
+  color: #d7d8df;
+}
+.shortcut-columns section div span {
+  margin-right: auto;
+}
+.shortcuts kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 12px var(--mono);
+  color: var(--ink);
+  background: var(--input);
+  border: 1px solid #41434f;
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 6px;
+}
+.shortcuts p {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.reverse-label {
+  color: var(--accent);
+  font-size: 10px;
+}
+@media (max-width: 740px) {
+  .topbar .shortcuts-trigger {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .shortcut-columns {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .shortcut-tabs {
+    grid-template-columns: 1fr 1fr;
+  }
+}

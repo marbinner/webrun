@@ -9,6 +9,7 @@ import {
   Plus,
   Scan,
 } from 'lucide-react'
+import { useKeys } from './app/shortcuts'
 import type { Metric } from './app/useTrace'
 import type { View } from './engine'
 import { fmt } from './format'
@@ -197,6 +198,7 @@ function Diagram({
 }
 
 type Props = {
+  enabled: boolean
   graph: Graph
   run: Run
   step: number
@@ -207,7 +209,7 @@ type Props = {
   open: () => void
 }
 
-export function Inspector({ graph, run, step, node, select, track, view, open }: Props) {
+export function Inspector({ enabled, graph, run, step, node, select, track, view, open }: Props) {
   const [group, setGroup] = useState('Tensors')
   const [mode, color] = useState(both)
   const [manual, scale] = useState<number | 'fit'>()
@@ -255,6 +257,13 @@ export function Inspector({ graph, run, step, node, select, track, view, open }:
     if (id === node) center()
     else select(id)
   }
+  useKeys(
+    {
+      ArrowUp: () => choose(Math.max(0, node - 1)),
+      ArrowDown: () => choose(Math.min(graph.nodes.length - 1, node + 1)),
+    },
+    enabled,
+  )
   function changeGroup(next: string) {
     setGroup(next)
     scale(undefined)
@@ -361,7 +370,9 @@ export function Inspector({ graph, run, step, node, select, track, view, open }:
           <span className="spacer" />
           <button
             className="icon"
-            title="Previous tensor"
+            title="Previous tensor (↑)"
+            aria-label="Previous tensor"
+            aria-keyshortcuts="ArrowUp"
             disabled={!node}
             onClick={() => choose(node - 1)}
           >
@@ -385,7 +396,9 @@ export function Inspector({ graph, run, step, node, select, track, view, open }:
           </label>
           <button
             className="icon"
-            title="Next tensor"
+            title="Next tensor (↓)"
+            aria-label="Next tensor"
+            aria-keyshortcuts="ArrowDown"
             disabled={node === graph.nodes.length - 1}
             onClick={() => choose(node + 1)}
           >

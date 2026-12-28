@@ -11,11 +11,12 @@ import {
   Share2,
   Download,
   Library,
+  Keyboard,
 } from 'lucide-react'
 import { csv, download } from '../export'
 import { type Run } from '../run'
 
-const tabs = [
+export const tabs = [
   ['Playground', Activity],
   ['Sweeps', Grid2x2],
   ['Graph', Network],
@@ -34,6 +35,7 @@ type Props = {
   sweeping: boolean
   hasGPU: boolean
   run?: Run
+  shortcuts: () => void
   setup: () => void
   presets: () => void
   precision: () => void
@@ -48,6 +50,7 @@ export function Header({
   sweeping,
   hasGPU,
   run,
+  shortcuts,
   setup,
   presets,
   precision,
@@ -82,6 +85,9 @@ export function Header({
           )
         })}
         <div className="nav-extras">
+          <button onClick={shortcuts}>
+            <Keyboard /> Keyboard shortcuts
+          </button>
           <button
             onClick={() => {
               setMobile(false)
@@ -136,6 +142,15 @@ export function Header({
         <ChevronDown size={13} />
       </button>
       <span className="vr" />
+      <button
+        className="icon shortcuts-trigger"
+        title="Keyboard shortcuts (?)"
+        aria-label="Keyboard shortcuts"
+        aria-keyshortcuts="?"
+        onClick={shortcuts}
+      >
+        <Keyboard />
+      </button>
       <button title="Share configuration" className="icon" onClick={share}>
         <Share2 />
       </button>

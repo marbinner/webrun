@@ -1,5 +1,8 @@
-import { useState, useEffect, useMemo } from 'react'
-import { ChevronLeft, ChevronRight, Pause, Play, SkipBack, SkipForward } from 'lucide-react'
+import { Events, StudyDialog } from './Stability'
+import { analyze, supportsRatio } from '../stability'
+import { ImagePredictions } from './ImagePredictions'
+import { imageSources } from '../images'
+import { useState, useMemo } from 'react'
 import { Board } from '../board'
 import { lrAt } from '../config'
 import { type Surface } from '../engine'
@@ -28,7 +31,9 @@ export function Dashboard({
   view?: Surface
   onVisibility: (visible: boolean) => void
 }) {
-  const chart = useMemo(() => presetFor(r.c)?.chart, [r.c])
+  const preset = useMemo(() => presetFor(r.c), [r.c])
+  const chart = preset?.chart
+  const [dialog, show] = useState(false)
   const [hover, onHover] = useState<number>(),
     [gradient, setGrad] = useState<string>(chart === 'By layer' ? chart : 'Global'),
     [loss, setLoss] = useState('Loss'),
@@ -62,106 +67,193 @@ export function Dashboard({
       curvature,
     ],
   )
+  const edge = supportsRatio(c)
+  const timing = c.timing === 'Monitor'
+  const study = useMemo(() => (edge || timing ? analyze(r) : undefined), [r, rows.length, edge, timing])
+  const reference = useMemo(
+    () => (other && supportsRatio(other.c) ? analyze(other) : undefined),
+    [other, other?.rows.length],
+  )
+  const observations = useMemo(() => {
+    if (!study) return []
+    const panels = []
+    if (edge)
+      panels.push({
+        id: 'edge',
+        title: 'Edge ratio',
+        info: 'ηλmax / (2(1 + β)) for SGD with velocity momentum β. Above 1 the sharpest positive quadratic mode is unstable. Mini-batches, rounding and varying rates make this a local guide only.',
+        series: [
+          { name: other ? runName(r.id) : 'Ratio', ys: study.ratios, color: amber },
+          ...(reference
+            ? [{ name: runName(other!.id), ys: reference.ratios, color: purple, dash: true }]
+            : []),
+          { name: 'Edge', ys: rows.map(() => 1), color: mint, dash: true },
+        ],
+      })
+    if (timing)
+      panels.push({
+        id: 'mode',
+        title: 'Alternating mode',
+        info: 'Growth is the ratio of consecutive filtered update norms. The alarm also requires strong anti-alignment and a small implied contribution to loss. Monitoring ends at the first alarm or event.',
+        series: [
+          { name: 'Growth', ys: rows.map((m) => m.signal?.r), color: amber },
+          { name: '−cos', ys: rows.map((m) => (m.signal ? -m.signal.cos : undefined)), color: mint },
+          { name: 'Gate', ys: rows.map(() => 1.08), color: purple, dash: true },
+        ],
+      })
+    panels.push({
+      id: 'drift',
+      title: 'Loss trend',
+      info: 'Raw training loss and a trailing mean of up to ten consecutive steps. Short increases can coexist with a longer decline.',
+      series: [
+        getSeries(rows, 'loss', 'Batch', purple),
+        { name: 'Mean', ys: study.smooth, color: mint },
+      ],
+    })
+    panels.push({
+      id: 'rise',
+      title: 'Rise from minimum',
+      info: '100 × (loss / running minimum − 1). The first value at or above 10% defines a timing event. Comparing changing training batches can introduce noise.',
+      series: [
+        { name: 'Rise (%)', ys: study.rise, color: purple },
+        { name: '10%', ys: rows.map(() => 10), color: amber, dash: true },
+      ],
+    })
+    return panels
+  }, [study, edge, timing, reference, r, other, rows])
   return (
-    <Board
-      name="dashboard"
-      items={[
-        {
-          id: 'boundary',
-          content: <Boundary onVisibility={onVisibility} c={c} acc={valid?.acc} view={view} />,
-        },
-        {
-          id: 'objective',
-          content: (
-            <Plot
-              {...props}
-              title={loss}
-              info={
-                loss === 'Loss'
-                  ? 'Mean objective on each training batch and the held-out validation set. Select any step on the chart to inspect it.'
-                  : loss === 'Stalled updates'
-                    ? 'Fraction of nonzero updates lost when storing weights.'
-                    : 'Values at the selected step.'
-              }
-              action={
-                <Options
-                  label="Chart metric"
-                  options={['Loss', 'Accuracy', 'Weight norm', 'Stalled updates']}
-                  value={loss}
-                  select={setLoss}
-                />
-              }
-              series={objective}
-            />
-          ),
-        },
-        {
-          id: 'gradients',
-          content: (
-            <Plot
-              {...props}
-              key={'grad' + r.id}
-              title="Gradient norm"
-              info="L2 norm of raw parameter gradients before the update. Each layer includes its weights and bias."
-              action={
-                <Pick
-                  label="Gradient grouping"
-                  value={other && gradient === 'By layer' ? 'Global' : gradient}
-                  set={setGrad}
-                  options={[
-                    'Global',
-                    ...(layers <= 8 && !other ? ['By layer'] : []),
-                    ...Array.from({ length: layers }, (_, i) => 'Layer ' + (i + 1)),
-                  ]}
-                />
-              }
-              series={grads}
-            />
-          ),
-        },
-        {
-          id: 'hessian',
-          content: (
-            <Plot
-              {...props}
-              title="Hessian eigenvalue"
-              action={
-                showRef && (
-                  <Pick
-                    label="Stability reference"
-                    options={['Hessian', 'With 2/η']}
-                    value={curvature}
-                    set={setCurve}
+    <>
+      {dialog && study && (
+        <StudyDialog r={r} t={t} analysis={study} close={() => show(false)} select={select} />
+      )}
+      <Board
+        name="dashboard"
+        items={[
+          {
+            id: 'boundary',
+            content: imageSources[c.dataset] ? (
+              <ImagePredictions c={c} view={view} onVisibility={onVisibility} />
+            ) : (
+              <Boundary onVisibility={onVisibility} c={c} acc={valid?.acc} view={view} />
+            ),
+          },
+          {
+            id: 'objective',
+            content: (
+              <Plot
+                {...props}
+                title={loss}
+                info={
+                  loss === 'Loss'
+                    ? 'Mean objective on each training batch and the held-out validation set. Select any step on the chart to inspect it.'
+                    : loss === 'Stalled updates'
+                      ? 'Fraction of nonzero updates lost when storing weights.'
+                      : 'Values at the selected step.'
+                }
+                action={
+                  <Options
+                    label="Chart metric"
+                    options={['Loss', 'Accuracy', 'Weight norm', 'Stalled updates']}
+                    value={loss}
+                    select={setLoss}
                   />
-                )
-              }
-              annotation={
-                !showRef && (
-                  <span className="subtle">
-                    {!c.probe
-                      ? 'Off'
-                      : !probe
-                        ? 'Lanczos'
-                        : !Number.isFinite(probe.lambda) || !Number.isFinite(probe.residual)
-                          ? 'Probe failed'
-                          : (probe.residual ?? Infinity) > 1e-4 * Math.max(1e-6, Math.abs(probe.lambda!))
-                            ? 'Estimate'
-                            : 'Converged'}
-                  </span>
-                )
-              }
-              info={
-                c.probe
-                  ? `Largest algebraic eigenvalue estimate · ${c.probeSize || c.size} training examples every ${c.probe} steps. Smooth loss in ${c.probeFormat === 'Same' ? (c.precision === 'FP64' ? 'FP64' : 'FP32') : c.probeFormat}. Probe backend ${probe?.probePath ?? 'pending'}. Latest Lanczos residual ${fmt(probe?.residual, 6)} after ${probe?.iters ?? '—'} iterations. Values between probes are connected for readability.`
-                  : 'Enable curvature probes in Advanced settings.'
-              }
-              series={curve}
-            />
-          ),
-        },
-        ...standard.map(({ id, ...plot }) => ({ id, content: <Plot {...props} {...plot} /> })),
-      ]}
-    />
+                }
+                series={objective}
+              />
+            ),
+          },
+          {
+            id: 'gradients',
+            content: (
+              <Plot
+                {...props}
+                key={'grad' + r.id}
+                title="Gradient norm"
+                info="L2 norm of raw parameter gradients before the update. Each layer includes its weights and bias."
+                action={
+                  <Pick
+                    label="Gradient grouping"
+                    value={other && gradient === 'By layer' ? 'Global' : gradient}
+                    set={setGrad}
+                    options={[
+                      'Global',
+                      ...(layers <= 8 && !other ? ['By layer'] : []),
+                      ...Array.from({ length: layers }, (_, i) => 'Layer ' + (i + 1)),
+                    ]}
+                  />
+                }
+                series={grads}
+              />
+            ),
+          },
+          ...(c.probe || other?.c.probe
+            ? [
+                {
+                  id: 'hessian',
+                  content: (
+                    <Plot
+                      {...props}
+                      title="Hessian eigenvalue"
+                      action={
+                        showRef && (
+                          <Pick
+                            label="Stability reference"
+                            options={['Hessian', 'With 2/η']}
+                            value={curvature}
+                            set={setCurve}
+                          />
+                        )
+                      }
+                      annotation={
+                        !showRef && (
+                          <span className="subtle">
+                            {!c.probe
+                              ? 'Off'
+                              : !probe
+                                ? 'Lanczos'
+                                : !Number.isFinite(probe.lambda) || !Number.isFinite(probe.residual)
+                                  ? 'Probe failed'
+                                  : (probe.residual ?? Infinity) >
+                                      1e-4 * Math.max(1e-6, Math.abs(probe.lambda!))
+                                    ? 'Estimate'
+                                    : 'Converged'}
+                          </span>
+                        )
+                      }
+                      info={
+                        c.probe
+                          ? `Largest algebraic eigenvalue estimate · ${c.probeSize || c.size} training examples every ${c.probe} steps. Smooth loss in ${c.probeFormat === 'Same' ? (c.precision === 'FP64' ? 'FP64' : 'FP32') : c.probeFormat}. Probe backend ${probe?.probePath ?? 'pending'}. Latest Lanczos residual ${fmt(probe?.residual, 6)} after ${probe?.iters ?? '—'} iterations. Values between probes are connected for readability.`
+                          : 'Enable curvature probes in Advanced settings.'
+                      }
+                      series={curve}
+                    />
+                  ),
+                },
+              ]
+            : []),
+          ...(study
+            ? [
+                {
+                  id: 'events',
+                  content: (
+                    <Events
+                      r={r}
+                      analysis={study}
+                      select={select}
+                      open={() => {
+                        select(t)
+                        show(true)
+                      }}
+                    />
+                  ),
+                },
+              ]
+            : []),
+          ...observations.map(({ id, ...plot }) => ({ id, content: <Plot {...props} {...plot} /> })),
+          ...standard.map(({ id, ...plot }) => ({ id, content: <Plot {...props} {...plot} /> })),
+        ]}
+      />
+    </>
   )
 }
 function dashboardSeries(
@@ -197,13 +289,31 @@ function dashboardSeries(
           ...compare(gkey, purple),
         ]
   const showRef =
-    c.optimizer === 'SGD' && !c.momentum && c.batch === c.size && c.schedule === 'Constant' && !c.decay
+    !!c.probe &&
+    c.optimizer === 'SGD' &&
+    !c.momentum &&
+    c.batch === c.size &&
+    c.schedule === 'Constant' &&
+    !c.decay
   const curve = [
     getSeries(rows, 'lambda', other ? runName(r.id) : 'λmax', amber),
     ...compare('lambda', purple),
   ]
   if (showRef && curvature === 'With 2/η')
-    curve.push({ name: '2/η', color: mint, ys: rows.map(() => 2 / c.lr), dash: true })
+    curve.push({
+      name: '2/η',
+      color: mint,
+      ys: rows.map((m) => {
+        const phase = configAt(r, m.t)
+        return phase.optimizer === 'SGD' &&
+          !phase.momentum &&
+          phase.schedule === 'Constant' &&
+          !phase.decay
+          ? 2 / phase.lr
+          : undefined
+      }),
+      dash: true,
+    })
   type Signal = (row: Run['rows'][number], run: Run) => number | undefined
   function standard(
     id: string,
@@ -245,7 +355,9 @@ function dashboardSeries(
         'accuracy',
         'Validation accuracy',
         'Correct (%)',
-        'Percentage of held-out examples classified correctly with a zero logit threshold.',
+        imageSources[c.dataset]
+          ? 'Held-out examples whose largest logit has the true label.'
+          : 'Percentage of held-out examples classified correctly with a zero logit threshold.',
         (m) => (m.acc == null ? undefined : 100 * m.acc),
         mint,
       ),
@@ -291,111 +403,4 @@ function dashboardSeries(
       ),
     ],
   }
-}
-
-export function Timeline({
-  t,
-  max,
-  select,
-  playing,
-  toggle,
-}: {
-  t: number
-  max: number
-  select: (i: number) => void
-  playing: boolean
-  toggle: () => void
-}) {
-  const [speed, setSpeed] = useState('1×')
-  const [jump, setJump] = useState<string>()
-  function finishJump() {
-    if (jump && Number.isFinite(+jump)) select(Math.max(0, Math.min(max, Math.trunc(+jump))))
-    setJump(undefined)
-  }
-  useEffect(() => {
-    if (!playing) return
-    const iv = setInterval(
-      () => {
-        if (t >= max) toggle()
-        else select(Math.min(max, t + Math.max(1, Math.ceil(max / 300))))
-      },
-      60 / parseFloat(speed),
-    )
-    return () => clearInterval(iv)
-  }, [playing, t, speed, max])
-  return (
-    <div className="timeline">
-      <button className="icon" title="First step" onClick={() => select(0)}>
-        <SkipBack />
-      </button>
-      <button className="icon" title="Previous step" onClick={() => select(t - 1)}>
-        <ChevronLeft />
-      </button>
-      <button
-        title={playing ? 'Pause replay' : 'Play trajectory'}
-        className="replay"
-        onClick={() => {
-          if (!playing && t >= max) select(0)
-          toggle()
-        }}
-      >
-        {playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
-      </button>
-      <button className="icon" title="Next step" onClick={() => select(t + 1)}>
-        <ChevronRight />
-      </button>
-      <button className="icon" title="Latest step" onClick={() => select(max)}>
-        <SkipForward />
-      </button>
-      <div className="step-label">
-        Step
-        {jump === undefined ? (
-          <button
-            title="Jump to step"
-            aria-label="Jump to step"
-            aria-description={'Current step ' + t}
-            onClick={() => {
-              if (playing) toggle()
-              setJump(String(t))
-            }}
-          >
-            <b>{t}</b>
-          </button>
-        ) : (
-          <input
-            autoFocus
-            type="number"
-            aria-label="Jump to step"
-            min="0"
-            max={max}
-            value={jump}
-            onFocus={(e) => e.target.select()}
-            onChange={(e) => setJump(e.target.value)}
-            onBlur={finishJump}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' || e.key === 'Enter') {
-                e.preventDefault()
-                e.stopPropagation()
-                if (e.key === 'Escape') setJump(undefined)
-                else finishJump()
-              }
-            }}
-          />
-        )}
-        / {max}
-      </div>
-      <input
-        aria-label="Training step"
-        type="range"
-        min="0"
-        max={max || 1}
-        value={t}
-        style={{
-          background: `linear-gradient(to right,var(--accent) ${(100 * t) / (max || 1)}%,#343742 0)`,
-        }}
-        onChange={(e) => select(Number(e.target.value))}
-      />
-      <Pick label="Playback speed" value={speed} set={setSpeed} options={['0.5×', '1×', '2×', '4×']} />
-    </div>
-  )
 }

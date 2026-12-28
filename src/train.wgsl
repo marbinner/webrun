@@ -6,6 +6,7 @@ struct Command {
   param: u32, layer: u32, depth: u32, activation: u32,
   slot: u32, bf16: u32, adam: u32, loss: u32,
   boundaries: array<vec4u, 5>,
+  sampleWidth: u32,
 }
 
 struct Settings {
@@ -64,7 +65,7 @@ fn feature(lane: u32, b: u32) -> u32 {
 }
 
 fn inputSlot(lane: u32, b: u32) -> u32 {
-  return ((c.slot * c.lanes + lane) * c.batch + b) * 3u;
+  return ((c.slot * c.lanes + lane) * c.batch + b) * c.sampleWidth;
 }
 
 @compute @workgroup_size(8, 8)
@@ -85,6 +86,10 @@ fn forward(@builtin(global_invocation_id) id: vec3u) {
   }
 
   if c.layer + 1u == c.depth {
+    if c.outputs > 1u {
+      signal[f + c.y + j] = z;
+      return;
+    }
     let label = samples[t + 2u];
     let y = sigmoid(z);
     var cost = max(z, 0.) - label * z + log(1. + exp(-abs(z)));
@@ -98,6 +103,45 @@ fn forward(@builtin(global_invocation_id) id: vec3u) {
   } else {
     signal[f + c.y + j] = activation(z);
   }
+}
+
+// All logits must be available before normalizing. Each invocation owns a
+// complete example, so no inter-workgroup synchronization is necessary.
+@compute @workgroup_size(64)
+fn classify(@builtin(global_invocation_id) id: vec3u) {
+  let b = id.x;
+  if b >= c.batch { return; }
+  let f = feature(id.z,b) + c.y;
+  let label = u32(samples[inputSlot(id.z,b) + c.sampleWidth - 1u]);
+  var peak = signal[f];
+  for (var j=1u; j<c.outputs; j++) { peak = max(peak, signal[f+j]); }
+  var sum = 0.;
+  for (var j=0u; j<c.outputs; j++) { sum += exp(signal[f+j] - peak); }
+  var cost = 0.;
+  var dot = 0.;
+  let n = f32(c.outputs);
+  for (var j=0u; j<c.outputs; j++) {
+    let y = select(0.,1.,j==label);
+    let z = signal[f+j];
+    let p = exp(z-peak)/sum;
+    let err = p-y;
+    var grad = err;
+    if c.loss == 2u {
+      grad = z-(y-1./n);
+      cost += 0.5*grad*grad;
+    } else if c.loss == 1u {
+      cost += err*err/n;
+      dot += p*err;
+      grad = p;
+    } else if j==label { cost = log(sum)-(z-peak); }
+    delta[f+j]=grad;
+  }
+  for (var j=0u; j<c.outputs; j++) {
+    var g = delta[f+j];
+    if c.loss == 1u { g *= 2.*(g-select(0.,1.,j==label)-dot)/n; }
+    delta[f+j]=g/f32(c.batch);
+  }
+  signal[f] = cost;
 }
 
 // The preceding layer needs its adjoint before update can overwrite this layer.

@@ -24,6 +24,9 @@ export const Op = {
   NEG: 20,
   EXP: 21,
   LOG: 22,
+  CE: 23,
+  HALF_SQUARED: 24,
+  GELU: 25,
 } as const
 export type Op = (typeof Op)[keyof typeof Op]
 export const ops: Record<Op, string> = {
@@ -50,6 +53,9 @@ export const ops: Record<Op, string> = {
   [Op.NEG]: 'Negate',
   [Op.EXP]: 'Exp',
   [Op.LOG]: 'Log',
+  [Op.CE]: 'Softmax cross-entropy',
+  [Op.HALF_SQUARED]: 'Half-squared error',
+  [Op.GELU]: 'GELU',
 }
 
 export const activationOps = {
@@ -58,6 +64,7 @@ export const activationOps = {
   SiLU: Op.SILU,
   Sigmoid: Op.SIGMOID,
   Sin: Op.SIN,
+  GELU: Op.GELU,
   Identity: Op.ID,
 }
 export const optimizerCodes = { SGD: 0, AdamW: 1, RMSProp: 2, AdaGrad: 3, Custom: 4 }

@@ -1,3 +1,5 @@
+import { canMonitor } from './timing'
+import { imageShape, validationSize } from './images'
 import { type Config, master, checked, registry, limits } from './config'
 import { Op, ops, activationOps, checkpointBlocks } from './abi'
 
@@ -36,6 +38,10 @@ export interface Tensor {
 export const batchCapacity = (c: Config) => c.size
 
 export function compile(c: Config) {
+  if (c.timing === 'Monitor' && (!canMonitor(c) || c.backend === 'WebGPU'))
+    throw Error(
+      'Spike timing needs fixed full-batch SGD, constant rate, no momentum or decay, FP32 or FP64, and Auto or WASM. Turn it off in Recording for other settings.',
+    )
   const nodes: Tensor[] = [],
     params: Tensor[] = []
   let count = 0,
@@ -75,8 +81,10 @@ export function compile(c: Config) {
   function activate(x: Tensor) {
     return unary(activationOps[c.activation as keyof typeof activationOps], x)
   }
-  const x = emit('Features', Op.INPUT, 1, 2),
-    target = emit('Labels', Op.INPUT, 1, 1)
+  const image = imageShape(c)
+  const outputs = image ? 10 : 1
+  const x = emit('Features', Op.INPUT, 1, image?.features ?? 2),
+    target = emit('Labels', Op.INPUT, 1, outputs)
   const env = new Map<string, Tensor>([['x', x]])
   function parse(expr: string) {
     const tokens = expr.match(/[a-zA-Z_]\w*|\d+|[^\s]/g) ?? []
@@ -125,14 +133,21 @@ export function compile(c: Config) {
       env.set(parts[1], node)
       if (node !== x) node.name = parts[1]
     }
-    if (!env.has('out')) throw Error('End the model with out = dense(…, 1)')
+    if (!env.has('out')) throw Error('End the model with out = dense(…, ' + outputs + ')')
     h = env.get('out')!
   } else {
-    if (c.model === 'CNN' || c.model === 'Transformer') h = emit('2 tokens', Op.ID, 2, 1, x)
+    if (c.model === 'CNN' || c.model === 'Transformer')
+      h = emit(
+        image ? 'Image rows' : '2 tokens',
+        Op.ID,
+        image?.side ?? 2,
+        image ? image.side * image.channels : 1,
+        x,
+      )
     if (c.model === 'Transformer') {
       // Each coordinate is a separate token with a learned positional embedding.
       h = dense(h, c.width, 'Embedding')
-      h = emit('Position', Op.ADD, 2, c.width, h, emit('Position table', Op.PARAM, 2, c.width))
+      h = emit('Position', Op.ADD, h.rows, c.width, h, emit('Position table', Op.PARAM, h.rows, c.width))
     }
     for (let i = 0; i < c.depth && c.model !== 'Linear'; i++) {
       const prev = h
@@ -141,8 +156,8 @@ export function compile(c: Config) {
           q = dense(n, c.width, 'Query'),
           k = dense(n, c.width, 'Key'),
           v = dense(n, c.width, 'Value')
-        const probs = unary(Op.SOFTMAX, emit('Scaled QKᵀ', Op.SCORES, 2, 2, q, k))
-        const mixed = emit('Attention', Op.MIX, 2, c.width, probs, v)
+        const probs = unary(Op.SOFTMAX, emit('Scaled QKᵀ', Op.SCORES, h.rows, h.rows, q, k))
+        const mixed = emit('Attention', Op.MIX, h.rows, c.width, probs, v)
         const res = binary(Op.ADD, prev, dense(mixed, c.width, 'Projection'))
         h = binary(
           Op.ADD,
@@ -150,28 +165,35 @@ export function compile(c: Config) {
           dense(activate(dense(unary(Op.NORM, res), 2 * c.width, 'Expand')), c.width, 'Contract'),
         )
       } else {
-        if (c.model === 'CNN') h = emit('1D patches', Op.PATCH, 2, h.cols * 3, h)
+        if (c.model === 'CNN') h = emit('1D patches', Op.PATCH, h.rows, h.cols * 3, h)
         h = dense(h, c.width)
         if (c.model !== 'Deep linear') h = activate(h)
         if (c.model === 'Residual' && i > 0) h = binary(Op.ADD, h, prev)
       }
     }
     if (h.rows > 1) h = emit('Token mean', Op.POOL, 1, h.cols, h)
-    h = dense(h, 1, 'Readout')
+    h = dense(h, outputs, 'Readout')
   }
-  if (h.rows !== 1 || h.cols !== 1 || !count)
-    throw Error('Expected a scalar output with at least one trainable layer')
+  if (h.rows !== 1 || h.cols !== outputs || !count)
+    throw Error('Expected ' + outputs + ' output logit(s) and at least one trainable layer')
   const output = h.id
   h.name = 'Logits'
   env.set('out', h)
   env.set('y', target)
   const objectiveStart = nodes.length
-  const cost =
-    c.loss === 'Custom'
-      ? parse(c.objective)
-      : c.loss === 'MSE'
-        ? unary(Op.SQUARE, binary(Op.ADD, unary(Op.SIGMOID, h), unary(Op.NEG, target)))
-        : binary(Op.BCE, h, target)
+  let cost: Tensor
+  if (c.loss === 'Half-squared') {
+    if (!image) throw Error('Half-squared loss requires an image dataset.')
+    cost = emit('Half-squared error', Op.HALF_SQUARED, 1, 1, h, target)
+  } else if (c.loss === 'Custom') cost = parse(c.objective)
+  else if (c.loss === 'MSE')
+    cost = unary(
+      Op.SQUARE,
+      binary(Op.ADD, unary(image ? Op.SOFTMAX : Op.SIGMOID, h), unary(Op.NEG, target)),
+    )
+  else cost = image ? emit('Cross-entropy', Op.CE, 1, 1, h, target) : binary(Op.BCE, h, target)
+  if (image && cost.cols === outputs && cost.rows === 1)
+    cost = emit('Class mean', Op.POOL, 1, 1, emit('Per class', Op.ID, outputs, 1, cost))
   if (cost.cols !== 1 || cost.rows !== 1) throw Error('Objective must return one value per example')
   emit('Mean loss', Op.MEAN, 1, 1, cost)
   const batch = batchCapacity(c),
@@ -181,7 +203,14 @@ export function compile(c: Config) {
       t + node.rows * node.cols * (node.op === Op.PARAM ? 4 : node.op === Op.MEAN ? 2 : 2 * batch),
     0,
   )
-  const bytes = (floats + (master(c.precision) ? count : 0)) * scalar
+  const dataBytes = image
+    ? 5100 * image.original ** 2 * image.channels +
+      (c.size + validationSize(c) + (c.timing === 'Monitor' ? 40 : 0)) * image.features * scalar
+    : 0
+  const bytes =
+    dataBytes +
+    (floats + (master(c.precision) ? count : 0)) * scalar +
+    (c.timing === 'Monitor' ? count * (40 + 3 * scalar) : 0)
   const probeScalar = c.probeFormat === 'Same' ? scalar : c.probeFormat === 'FP64' ? 8 : 4
   const probeBytes = c.probe
     ? floats * probeScalar * (probeScalar === scalar ? 2 : 3) + count * 8 * (c.iters + 3)

@@ -14,7 +14,17 @@ import {
   SlidersHorizontal,
   GitFork,
 } from 'lucide-react'
-import { type Config, base, registry, type Field, datasets, precisionInfo } from './config'
+import {
+  type Config,
+  base,
+  registry,
+  type Field,
+  datasets,
+  synthetic,
+  precisionInfo,
+  withDataset,
+} from './config'
+import { imageNames, imageShape } from './images'
 import { Mini } from './plots'
 import { experiments, topics, type Experiment } from './experiments'
 import { Modal, type Change, FieldBox } from './ui'
@@ -56,6 +66,7 @@ export function Controls({
   close: () => void
   revert: () => void
 }) {
+  const shape = imageShape(c)
   const f = (k: Field, title?: string) => <FieldBox k={k} c={c} change={change} title={title} />
   return (
     <aside className="sidebar experiment" aria-label="Experiment settings">
@@ -114,7 +125,7 @@ export function Controls({
               <select
                 aria-label="Dataset"
                 value={c.dataset}
-                onChange={(e) => change({ ...c, dataset: e.target.value })}
+                onChange={(e) => change(withDataset(c, e.target.value))}
               >
                 {datasets.map((name) => (
                   <option key={name}>{name}</option>
@@ -128,18 +139,35 @@ export function Controls({
             </button>
           </div>
           <div className="datasets">
-            {datasets.map((name) => (
+            {synthetic.map((name) => (
               <button
                 key={name}
                 aria-pressed={c.dataset === name}
                 className={c.dataset === name ? 'chosen' : ''}
-                onClick={() => change({ ...c, dataset: name })}
+                onClick={() => change(withDataset(c, name))}
               >
                 <Mini name={name} />
                 {name}
               </button>
             ))}
           </div>
+          <div className="image-choices">
+            {imageNames.map((name) => (
+              <button
+                key={name}
+                aria-pressed={name === c.dataset}
+                onClick={() => change(withDataset(c, name))}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+          {shape && (
+            <button className="link image-details" onClick={() => open('Data')}>
+              {shape.side} × {shape.side} {shape.channels === 3 ? 'RGB' : 'gray'} · 10 classes ·{' '}
+              {c.resolution} <ChevronDown />
+            </button>
+          )}
         </section>
         <section>
           <div className="section-title">

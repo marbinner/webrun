@@ -1,3 +1,4 @@
+import { checkStudies } from './studies.mjs'
 import { createServer } from 'vite'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
@@ -10,6 +11,8 @@ try {
     await server.ssrLoadModule('/src/config.ts')
   const { ops, Op } = await server.ssrLoadModule('/src/abi.ts')
   const { compile } = await server.ssrLoadModule('/src/graph.ts')
+  const { registerImages, imageNames, imagePath } = await server.ssrLoadModule('/src/images.ts')
+  for (const name of imageNames) registerImages(name, readFileSync('public/' + imagePath(name)))
   const { Machine } = await server.ssrLoadModule('/src/engine.ts')
   const { experiments } = await server.ssrLoadModule('/src/experiments.ts')
   const { measurement, parseMetric, spacing, spectrum } =
@@ -52,6 +55,7 @@ try {
     'WASM training passed for all experiment presets' +
       (process.env.WEBRUN_PRESETS ? ' and sweeps' : ''),
   )
+  await checkStudies(server, make, experiments)
   const analytic = spectrum(new Float64Array([3, 4, 0, 0, 0, 2]), 3)
   near(analytic[0], 5)
   near(analytic[1], 2)

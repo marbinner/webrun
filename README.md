@@ -13,7 +13,7 @@ files, including the fonts, worker and WebAssembly module.
 
 Choose a **Preset** in the Experiment pane or click its name in the
 [preset library](docs/presets.png) to **start training immediately**.
-There are 12 standard setups and 20 guided experiments. Each selection
+The library includes 12 standard setups and 45 guided experiments. Each selection
 starts one run. You can reopen earlier runs in History.
 
 - Open the book beside the picker or **Presets** in the top bar to search
@@ -25,19 +25,47 @@ starts one run. You can reopen earlier runs in History.
   and run count before starting. **Show last sweep** returns to the previous
   results until you start a new sweep.
 
-Changing individual settings edits the draft. The five thumbnails switch
-datasets and the links beside each section open its detailed settings.
+Changing individual settings edits the draft. Choose one of the five
+synthetic thumbnails or the three image datasets below them. The links
+beside each section open its detailed settings.
 **Revert** restores the current run's settings. **Reset** loads the default
 **Two moons · MLP** draft. Click **Run training** to apply your edits.
 
 | Topic | Try this first | What to look for |
 | --- | --- | --- |
 | Standard | XOR · Tiny MLP | Inspect four tanh activations, then vary the width across two seeds. |
-| Optimization | Edge of stability | Compare the loss spike near step 82 with the Hessian curve and the dashed 2/η reference. Fork before the spike. |
+| Image classification | MNIST · Image classifier | Inspect a held-out digit at initialization and after training. |
+| Edge of stability | Progressive sharpening | Jump from the first ratio above one to the first 10% rise and the largest jump. |
+| Spike timing | CIFAR-10 · Move one parameter | Open Timing lab and test shifts of two and four steps. Compare with a matched control. |
+| Optimization | Momentum and overshoot | Compare the training loss at different momentum settings. |
 | Signal flow | Two paths, one gradient | In Graph, check that the two contributions at `h` sum to the gradient at the same index. |
 | Architectures | Attention in two dimensions | Inspect the two rows of attention probabilities for one example. |
 | Generalization | Memorizing noisy moons | Find the lowest validation loss, then compare the decision boundary with the final step. |
 | Precision | Lost updates in BF16 | Compare the fraction of unchanged weights across rounding policies and learning rates. |
+
+### Explore the edge and predict a spike
+
+Press **P** and choose a topic. The [stability walkthrough](docs/stability.md)
+covers 14 **Edge of stability** studies and 9 **Spike timing** experiments.
+Try the learning-rate slider in **Explore**, then fork the run. In
+**Timing lab**, compare forecasts with the first 10% rise above the
+running minimum. Edit one parameter, vary the noise and rescore the
+same branches at different thresholds.
+
+### Keyboard shortcuts
+
+Press **?** to see the [shortcut guide](docs/keyboard.png). Press **Esc**
+to leave an editor before using shortcuts. Moving the cursor pauses replay.
+
+| Keys | Action |
+| --- | --- |
+| ← / →, Shift + ← / →, PgUp / PgDn | Move one, ten or one hundred steps |
+| Home / End, G | First step, latest step or exact step |
+| J / K / L, Space, − / + | Reverse, pause, forward, toggle playback, change speed |
+| ↑ / ↓ | Previous or next tensor in Graph |
+| 1–6 | Playground, Sweeps, Graph, Metrics, Performance, History |
+| P / S / R / C | Presets, setup, switch run, compare |
+| F / T, Ctrl or ⌘ + Enter | Fork, train more, run or pause training |
 
 ## Try an experiment
 
@@ -224,8 +252,10 @@ use that registry. The [graph compiler](src/graph.ts) checks shapes and
 estimates memory before dispatch.
 
 - **Data** includes moons, circles, spirals, XOR and a fixed nonlinear teacher.
-  All tasks are two-dimensional binary classification. The 1D CNN and
-  single-head transformer treat the two input coordinates as a short sequence.
+  The [image datasets](docs/datasets.md) add ten-class CIFAR-10, MNIST
+  and Fashion-MNIST from real training subsets, with native, half or
+  quarter resolution. The 1D CNN and single-head transformer use either
+  two coordinate tokens or one token per image row.
 - **Models** include linear, deep linear, MLP, residual, CNN, transformer
   and custom feedforward graphs. Use the operation builder or edit named
   expressions in **Advanced settings**. For example, try this shared branch.
@@ -236,7 +266,8 @@ estimates memory before dispatch.
   ```
 
 - **Learning** supports logit cross-entropy, mean squared probability error,
-  SGD with momentum, AdamW, RMSProp, AdaGrad, and constant, linear or cosine
+  centered half-squared error on image logits, SGD with momentum, AdamW,
+  RMSProp, AdaGrad, and constant, linear or cosine
   learning rates. Custom loss expressions return a scalar per example, such
   as `square(add(sigmoid(out), neg(y)))`. A custom update like
   `lr * (g + decay * w)` specifies the amount subtracted from a weight.
@@ -256,8 +287,8 @@ estimates memory before dispatch.
   CPU sweeps use up to four workers. GPU sweeps batch up to 32 compatible
   dense models with FP32 or any BF16 weight profile, standard losses, SGD
   or AdamW and tanh, ReLU, sigmoid or identity activations. Eligible probes
-  use the GPU. Other graphs, validation, FP64 probes and probes exceeding
-  the GPU workspace budget use WASM. Select a device in Advanced settings
+  use the GPU. Timing monitors, GELU, validation, image and FP64 probes
+  and probes exceeding the GPU workspace budget use WASM. Select a device in Advanced settings
   to test a backend explicitly.
 
 ## Develop locally

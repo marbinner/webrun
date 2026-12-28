@@ -11,6 +11,9 @@ export const names: Record<string, string> = {
   Spirals: 'Two spirals',
   XOR: 'XOR',
   Teacher: 'Teacher–student',
+  MNIST: 'MNIST',
+  'CIFAR-10': 'CIFAR-10',
+  'Fashion-MNIST': 'Fashion-MNIST',
 }
 function runDescription({ c }: Run) {
   const title = presetFor(c)?.title ?? names[c.dataset]

@@ -1,3 +1,4 @@
+import { imageSets } from './images'
 import source from './train.wgsl?raw'
 import { type Config, lrAt } from './config'
 import { data, batchIDs } from './data'
@@ -26,8 +27,17 @@ export async function device() {
   })
   const layout = dev.createPipelineLayout({ bindGroupLayouts: [group] })
   const pipes = await Promise.all(
-    ['forward', 'backward', 'update', 'reduce', 'tileForward', 'tileBackward', 'tileUpdate'].map(
-      (entryPoint) => dev.createComputePipelineAsync({ layout, compute: { module: mod, entryPoint } }),
+    [
+      'forward',
+      'backward',
+      'update',
+      'reduce',
+      'tileForward',
+      'tileBackward',
+      'tileUpdate',
+      'classify',
+    ].map((entryPoint) =>
+      dev.createComputePipelineAsync({ layout, compute: { module: mod, entryPoint } }),
     ),
   )
   return { dev, pipes, group }
@@ -40,6 +50,7 @@ export class GpuBatch {
   private stepStride: number
   private plan: { pipe: number; x: number; y: number; offset: number }[] = []
   private samples
+  private sampleWidth: number
   private input: Float32Array<ArrayBuffer>
   private settings: Float32Array<ArrayBuffer>
   private noise: Uint32Array<ArrayBuffer>
@@ -63,8 +74,9 @@ export class GpuBatch {
     this.blocks = blocks
     this.stateSize = count * lanes * this.blocks
     this.metricSize = lanes * (depth + 1) * 4
-    this.samples = configs.map((c) => data(c))
-    this.input = new Float32Array(b * 3 * lanes * chunk)
+    this.sampleWidth = graph.nodes[0].cols + 1
+    this.samples = configs.map((c) => imageSets(c)?.train ?? data(c))
+    this.input = new Float32Array(b * this.sampleWidth * lanes * chunk)
     this.settings = new Float32Array(6 * lanes * chunk)
     this.noise = new Uint32Array(this.settings.buffer)
     const stride = Math.max(256, dev.limits.minUniformBufferOffsetAlignment)
@@ -84,9 +96,16 @@ export class GpuBatch {
     for (let slot = 0; slot < chunk; slot++) {
       for (let i = 0; i <= depth; i++) {
         const offset = slot * this.stepStride + i * stride
+        commands[offset / 4 + 36] = this.sampleWidth
         if (i === depth) commands.set(boundaries, offset / 4 + 16)
         commands.set(
-          [...command(i), slot, storage, +(c.optimizer === 'AdamW'), +(c.loss === 'MSE')],
+          [
+            ...command(i),
+            slot,
+            storage,
+            +(c.optimizer === 'AdamW'),
+            c.loss === 'Half-squared' ? 2 : +(c.loss === 'MSE'),
+          ],
           offset / 4,
         )
       }
@@ -102,6 +121,8 @@ export class GpuBatch {
       })
     }
     for (let i = 0; i < depth; i++) matrix(0, graph.params[2 * i].cols, b, i)
+    if (graph.nodes[graph.output].cols > 1)
+      this.plan.push({ pipe: 7, x: Math.ceil(b / 64), y: 1, offset: (depth - 1) * stride })
     for (let i = depth - 1; i >= 0; i--) {
       const w = graph.params[2 * i]
       if (i > 0) matrix(1, w.rows, b, i)
@@ -120,7 +141,7 @@ export class GpuBatch {
       make(this.stateSize),
       make(b * lanes * features),
       make(b * lanes * features),
-      make(b * 3 * lanes * chunk),
+      make(b * this.sampleWidth * lanes * chunk),
       make(6 * lanes * chunk),
       make(count * 4 * lanes),
       make(this.metricSize * chunk),
@@ -131,7 +152,7 @@ export class GpuBatch {
       layout: group,
       entries: this.buffers.map((buffer, binding) => ({
         binding,
-        resource: { buffer, size: binding === 0 ? 144 : undefined },
+        resource: { buffer, size: binding === 0 ? 160 : undefined },
       })),
     })
     dev.queue.writeBuffer(this.buffers[0], 0, commands)
@@ -162,12 +183,18 @@ export class GpuBatch {
         const k = s * lanes + lane
         const ids = batchIDs(c, step)
         const samples = this.samples[lane]
-        for (let i = 0, p = k * b * 3; i < b; i++, p += 3) {
-          const point = samples[ids[i]]
-          input[p] = point[0]
-          input[p + 1] = point[1]
-          input[p + 2] = point[2]
-        }
+        if ('rows' in samples) {
+          for (let i = 0, p = k * b * this.sampleWidth; i < b; i++, p += this.sampleWidth) {
+            input.set(samples.rows[ids[i]], p)
+            input[p + this.sampleWidth - 1] = samples.ids[ids[i]] % 10
+          }
+        } else
+          for (let i = 0, p = k * b * 3; i < b; i++, p += 3) {
+            const point = samples[ids[i]]
+            input[p] = point[0]
+            input[p + 1] = point[1]
+            input[p + 2] = point[2]
+          }
         const offset = k * 6
         settings[offset] = lrAt(c, step)
         settings[offset + 1] = c.momentum
@@ -186,7 +213,7 @@ export class GpuBatch {
     const metricBytes = this.metricSize * amount * 4
     enc.copyBufferToBuffer(this.buffers[7], 0, this.read, 0, metricBytes)
     if (save) enc.copyBufferToBuffer(this.buffers[1], 0, this.stateRead, 0, this.stateSize * 4)
-    dev.queue.writeBuffer(this.buffers[4], 0, input, 0, amount * lanes * b * 3)
+    dev.queue.writeBuffer(this.buffers[4], 0, input, 0, amount * lanes * b * this.sampleWidth)
     dev.queue.writeBuffer(this.buffers[5], 0, settings, 0, amount * lanes * 6)
     dev.queue.submit([enc.finish()])
     await Promise.all([

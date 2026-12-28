@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, type ReactNode } from 'react'
 import { ChevronDown, Play, Pause, Square, X } from 'lucide-react'
-import { type Config, registry, type Field } from './config'
+import { type Config, registry, type Field, withDataset, synthetic } from './config'
 
 export function Modal({
   name,
@@ -56,6 +56,7 @@ export function FieldBox({
   const r = registry[k],
     label = title ?? r.title
   const update = (v: string | number) => {
+    if (k === 'dataset') return change(withDataset(c, String(v)))
     const next = { ...c, [k]: v }
     if (k === 'optimizer') {
       next.momentum = v === 'SGD' ? 0 : 0.9
@@ -77,11 +78,13 @@ export function FieldBox({
       {'options' in r ? (
         <div className="selectbox">
           <select value={c[k]} aria-label={label} onChange={(e) => update(e.target.value)}>
-            {r.options.map((v) => (
-              <option key={v} value={v}>
-                {v}
-              </option>
-            ))}
+            {r.options
+              .filter((v) => v !== 'Half-squared' || !synthetic.includes(c.dataset))
+              .map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
           </select>
           <ChevronDown size={14} />
         </div>

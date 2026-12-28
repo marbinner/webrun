@@ -1,3 +1,4 @@
+import { imageShape } from './images'
 import { checked, type Config } from './config'
 import type { Graph } from './graph'
 import type { Row, State } from './engine'
@@ -10,7 +11,7 @@ export type TrainingOptions = {
   calibration?: Profile['calibration']
 }
 
-export type Task = { id: number; c: Config; keep?: boolean }
+export type Task = { id: number; c: Config; keep?: boolean; forkMinimum?: number }
 export type Profile = {
   setup: number
   train: number
@@ -74,6 +75,8 @@ export function groupTasks(list: Task[], sweep: boolean) {
   for (const task of list) {
     const c = checked(task.c)
     const key = JSON.stringify([
+      imageShape(c) ? [c.dataset, c.resolution, c.dataSeed] : null,
+      c.timing,
       c.backend,
       c.model,
       c.depth,
