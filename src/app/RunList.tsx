@@ -10,6 +10,12 @@ export const names: Record<string, string> = {
   XOR: 'XOR',
   Teacher: 'Teacher–student',
 }
+function runDescription({ c }: Run) {
+  const title = presetFor(c)?.title ?? names[c.dataset]
+  const model = title.includes(c.model) ? '' : ' · ' + c.model
+  const size = ['Linear', 'Custom'].includes(c.model) ? '' : ' ' + c.depth + ' × ' + c.width
+  return title + model + size
+}
 export function RunList({
   runs,
   select,
@@ -31,7 +37,7 @@ export function RunList({
             </small>
           </div>
           <div>
-            {presetFor(r.c)?.title ?? names[r.c.dataset]} · {r.c.model} {r.c.depth} × {r.c.width}
+            {runDescription(r)}
             <small>
               {r.c.optimizer} · η {fmt(r.c.lr, 6)} · seed {r.c.seed}
             </small>

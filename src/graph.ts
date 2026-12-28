@@ -165,6 +165,7 @@ export function compile(c: Config) {
   h.name = 'Logits'
   env.set('out', h)
   env.set('y', target)
+  const objectiveStart = nodes.length
   const cost =
     c.loss === 'Custom'
       ? parse(c.objective)
@@ -191,7 +192,18 @@ export function compile(c: Config) {
     throw Error('Graph and probes exceed 1.25 GB. Lower width, depth, samples or Lanczos iterations.')
   if (c.record === 'Full' && traceBytes > limits.fullHistory)
     throw Error('Full history exceeds 256 MB. Choose checkpoints or replay.')
-  return { nodes, params, count, output, layers: layer, bytes, stateBytes, traceBytes, probeBytes }
+  return {
+    nodes,
+    params,
+    count,
+    output,
+    objectiveStart,
+    layers: layer,
+    bytes,
+    stateBytes,
+    traceBytes,
+    probeBytes,
+  }
 }
 export type Graph = ReturnType<typeof compile>
 export function customUpdate(expr: string) {

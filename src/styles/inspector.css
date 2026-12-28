@@ -9,23 +9,118 @@
 .tensor {
   padding: 0;
 }
+.graph-head,
+.tensor-title,
+.tensor-toolbar,
+.element,
+.zoom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .graph-head {
-  padding: 0 16px;
-  min-height: 52px;
+  flex: none;
+  flex-wrap: wrap;
+  padding: 6px 14px;
+  min-height: 44px;
   border-bottom: 1px solid var(--border);
 }
 .graph-head .pick {
   font-size: 11px;
+  background: var(--input);
+  border: 1px solid var(--line);
+  padding: 4px 7px;
+}
+.graph-head .pick:hover {
+  border-color: var(--soft);
+}
+.tensor .graph-head {
+  gap: 3px;
+}
+.tensor-jump {
+  font-size: 11px;
+}
+.graph {
+  container-type: inline-size;
+}
+@container (max-width: 455px) {
+  .graph .graph-head .spacer {
+    flex-basis: 30%;
+  }
+  .graph .graph-head .icon {
+    margin-left: auto;
+  }
+  .graph .graph-legend {
+    display: grid;
+    grid-template-columns: repeat(3, max-content);
+    column-gap: 6%;
+  }
+  .graph .zoom {
+    padding-inline: 5px;
+    gap: 1px;
+  }
+  .graph .rms-key {
+    gap: 8px;
+  }
+}
+@container (max-width: 320px) {
+  .graph .zoom .icon {
+    width: 24px;
+  }
+  .graph .rms-key {
+    gap: 5px;
+    font-size: 10px;
+  }
+}
+.inspector [data-role='Input'] {
+  --role: #86c4ff;
+}
+.inspector [data-role='Parameter'] {
+  --role: #f2bb75;
+}
+.inspector [data-role='Operation'] {
+  --role: #beabff;
+}
+.inspector [data-role='Activation'] {
+  --role: #61e0ba;
+}
+.inspector [data-role='Output'] {
+  --role: #dbed8a;
+}
+.inspector [data-role='Loss'] {
+  --role: #ff96ae;
+}
+.graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px clamp(11px, 1.5vw, 26px);
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  color: #cccdd8;
+  font-size: 11px;
+}
+.graph-legend span,
+.rms-key,
+.rms-key span {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.graph-legend i {
+  background: var(--role);
+  height: 7px;
+  width: 7px;
+  border-radius: 2px;
 }
 .graph-scroll {
-  overflow: auto;
   flex: 1;
-  cursor: grab;
+  min-height: 0;
+  overflow: auto;
   touch-action: none;
-  background-image: radial-gradient(#333541 1px, transparent 1px);
-  background-size: 18px 18px;
-  background-color: #14151b;
-  border-radius: 0 0 12px 12px;
+  cursor: grab;
+  user-select: none;
+  background: radial-gradient(#2b2c37 0.8px, transparent 1px) 0 0 / 18px 18px #121319;
 }
 .graph-scroll:active {
   cursor: grabbing;
@@ -35,78 +130,237 @@
   overflow: hidden;
   margin: auto;
 }
+.diagram,
+.graph-wires {
+  position: absolute;
+  inset: 0;
+  transform-origin: top left;
+}
+.layer-band {
+  position: absolute;
+  left: 12px;
+  border: 1px solid #30313e;
+  border-radius: 14px;
+  background: #1a1b24e6;
+}
+.stage-label {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-left: 14px;
+  gap: 4px;
+  color: var(--muted);
+  font: 12px var(--mono);
+}
+.stage-label b {
+  font: 600 12px var(--sans);
+  text-transform: uppercase;
+  color: #c7c8d6;
+  letter-spacing: 0.08em;
+}
+.narrow:not(.summary) .stage-label {
+  flex-direction: row;
+  gap: 9px;
+  align-items: center;
+  background: #1a1b24;
+  border-radius: 4px;
+  padding: 0;
+  font-size: 11px;
+}
+.narrow:not(.summary) .stage-label b {
+  font-size: 10px;
+}
+.graph-wires {
+  pointer-events: none;
+}
+.graph-wires .normal {
+  color: #74788f;
+}
+.graph-wires .incoming {
+  color: #c8b4ff;
+}
+.graph-wires .outgoing {
+  color: #6de6c9;
+}
 .tensor-node {
   position: absolute;
   flex-direction: column;
-  gap: 4px;
   align-items: stretch;
-  border: 1px solid #444653;
-  box-shadow: 0 4px 10px #05060933;
+  padding: 6px 10px;
+  gap: 5px;
+  border: 1px solid color-mix(in srgb, var(--role) 36%, #20212b);
+  background: color-mix(in srgb, var(--role) 8%, #181921);
   border-radius: 9px;
-  overflow: hidden;
-  padding: 8px 12px;
+  box-shadow: 0 3px 8px #05060930;
 }
-.tensor-node > span {
+.tensor-node:hover {
+  border-color: var(--role);
+}
+.tensor-node[aria-pressed='true'] {
+  border-color: var(--role);
+  box-shadow:
+    0 0 0 1px var(--role),
+    0 0 0 5px color-mix(in srgb, var(--role) 15%, transparent);
+}
+.node-title,
+.node-signals,
+.node-signals span {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 4px;
+  gap: 6px;
 }
-.tensor-node b {
-  text-overflow: ellipsis;
+.tensor-glyph {
+  flex: none;
+  width: 22px;
+  height: 21px;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--role) 14%, transparent);
+  font: 600 13px var(--mono);
+  color: var(--role);
+}
+.tensor-glyph svg {
+  width: 15px;
+  height: 15px;
+}
+.node-title b,
+.connections button span {
   overflow: hidden;
+  text-overflow: ellipsis;
 }
-.tensor-node small {
-  font: 12px var(--mono);
-  color: #c5c5d1;
+.node-title b {
+  font-size: 14px;
+  color: var(--role);
+  font-weight: 600;
+}
+.node-title small,
+.tensor-title small,
+.connections button small {
+  font: 11px var(--mono);
+  color: #aaacbd;
 }
 .node-shape {
   margin-left: auto;
+  font: 12px var(--mono);
+  color: #d0d1dc;
 }
-.node-value,
-.tensor-toolbar .icon[aria-pressed='true'] {
+.node-signals {
+  font: 12.5px var(--mono);
+  justify-content: space-between;
+}
+.node-signals i,
+.rms-key i {
+  font: 600 13px var(--sans);
   color: var(--accent);
 }
-.node-gradient {
+.node-gradient i,
+.rms-key .grad i {
   color: var(--green);
 }
-.tensor-node.selected,
-.tensor-node:hover {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px #a990ff38;
-}
 .zoom {
-  position: absolute;
-  bottom: 15px;
-  left: 15px;
-  background: var(--input);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  gap: 4px;
-  padding: 3px;
+  padding: 4px 12px;
+  gap: 3px;
   font: 11px var(--mono);
-  box-shadow: 0 3px 15px #0004;
+  border-top: 1px solid var(--border);
+}
+.zoom button[title='Reset zoom'] {
+  min-width: 37px;
+}
+.rms-key {
+  gap: 13px;
+  font: 11px var(--sans);
+  color: #d0d1df;
+}
+.rms-key .hint [role='tooltip'] {
+  right: 0;
+  left: auto;
+  top: auto;
+  bottom: 22px;
 }
 .tensor-body {
   overflow: auto;
-  padding: 14px 16px;
-}
-.tensor-title {
-  margin: 13px 0 4px;
+  padding: 13px 16px;
 }
 .tensor-title h2 {
   overflow-wrap: anywhere;
 }
+.tensor-kind {
+  color: #ccced9;
+  font-size: 12px;
+  margin: 3px 0;
+}
+.tensor-kind b {
+  color: var(--role);
+}
 .tensor-body .dim {
   font-size: 11px;
 }
+.connections {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px 12px;
+  border-block: 1px solid var(--border);
+  margin: 10px 0;
+  padding: 10px 0;
+}
+.connections > small {
+  font-size: 11px;
+}
+.connections > div {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  align-items: center;
+  color: var(--muted);
+}
+.connections button {
+  font-size: 11px;
+  max-width: 100%;
+  color: var(--role);
+  background: color-mix(in srgb, var(--role) 10%, var(--surface));
+  border-radius: 5px;
+  padding: 4px 7px;
+  gap: 5px;
+}
+.connections button:hover {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
 .tensor-toolbar {
   margin: 10px 0;
+  flex-wrap: wrap;
 }
 .tensor-toolbar .pick {
   background: var(--input);
   color: var(--ink);
 }
+.tensor-toolbar .icon[aria-pressed='true'] {
+  color: var(--accent);
+}
+.signal-scale {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #bbbdcd;
+  font: 10px var(--mono);
+  margin-top: 6px;
+}
+.signal-scale i {
+  background: linear-gradient(90deg, #b991ff, #1c1c1c, #51e3c2);
+  flex: 1;
+  height: 5px;
+  border-radius: 2px;
+}
+.stats-title {
+  font-size: 12px;
+  border-top: 1px solid var(--border);
+  margin-top: 14px;
+  padding-top: 11px;
+}
+
 .signal-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -190,10 +444,6 @@
   border-top: 1px solid var(--border);
   padding-top: 10px;
 }
-.node-links {
-  margin: 12px 0;
-}
-.node-links .link,
 .pin {
   color: var(--accent);
 }
@@ -228,7 +478,8 @@ summary {
     min-height: auto;
   }
   .graph {
-    height: 450px;
+    height: min(62dvh, 510px);
+    min-height: 430px;
   }
   .tensor-body {
     overflow: visible;

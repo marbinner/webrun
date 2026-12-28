@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import {
   Activity,
+  BookOpen,
   Braces,
   ChevronDown,
   Database,
@@ -12,8 +13,18 @@ import {
 } from 'lucide-react'
 import { type Config, base, registry, type Field, datasets, precisionInfo } from './config'
 import { Mini } from './plots'
-import type { Experiment } from './experiments'
+import { experiments, topics, type Experiment } from './experiments'
 import { Modal, type Change, FieldBox } from './ui'
+
+const presetGroups = topics.map((topic) => (
+  <optgroup key={topic} label={topic}>
+    {experiments
+      .filter((e) => e.topic === topic)
+      .map((e) => (
+        <option key={e.title}>{e.title}</option>
+      ))}
+  </optgroup>
+))
 
 export function Controls({
   c,
@@ -36,14 +47,7 @@ export function Controls({
   return (
     <aside className="sidebar">
       <div className="config-title">
-        {preset ? (
-          <button className="preset-name" title={preset.watch} onClick={browse}>
-            <span>{preset.title}</span>
-            <ChevronDown />
-          </button>
-        ) : (
-          <h2>Experiment</h2>
-        )}
+        <h2>Experiment</h2>
         {dirty && <i className="dirty" title="Settings changed" />}
         <span className="spacer" />
         <button className="icon" title="Reset settings" onClick={() => change(base)}>
@@ -51,6 +55,29 @@ export function Controls({
         </button>
         <button className="icon" title="Experiment JSON" onClick={() => open('json')}>
           <Braces />
+        </button>
+      </div>
+      <div className="preset-control">
+        <label className="selectbox">
+          <span>Preset</span>
+          <select
+            aria-label="Experiment preset"
+            value={preset?.title ?? ''}
+            title={preset && preset.title + ' · ' + preset.question}
+            onChange={(event) => {
+              const next = experiments.find((e) => e.title === event.target.value)
+              if (next) change(next.config)
+            }}
+          >
+            <option disabled value="">
+              Custom settings
+            </option>
+            {presetGroups}
+          </select>
+          <ChevronDown size={14} />
+        </label>
+        <button className="icon" title="Browse experiment presets" onClick={browse}>
+          <BookOpen />
         </button>
       </div>
       <div className="config-scroll">
@@ -83,10 +110,14 @@ export function Controls({
             <Network />
             Network
           </div>
-          <div className="two">
-            {f('model', 'Model')}
-            {f('activation')}
-          </div>
+          {['Linear', 'Deep linear', 'Custom'].includes(c.model) ? (
+            f('model', 'Model')
+          ) : (
+            <div className="two">
+              {f('model', 'Model')}
+              {f('activation')}
+            </div>
+          )}
           {c.model === 'Custom' ? (
             <button className="fullwidth" onClick={() => open('Graph builder')}>
               <Braces /> Edit graph

@@ -37,13 +37,7 @@
 .filters label,
 .heat-title,
 .result-header,
-.matrix-controls,
-.graph-head,
-.tensor-title,
-.tensor-toolbar,
-.element,
-.node-links,
-.zoom {
+.matrix-controls {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -77,8 +71,7 @@
 }
 .matrix-controls,
 .filters,
-.result-header,
-.node-links {
+.result-header {
   flex-wrap: wrap;
 }
 .axis,

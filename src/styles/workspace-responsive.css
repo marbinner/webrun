@@ -4,8 +4,8 @@
     --top: 56px;
   }
   .sidebar section {
-    gap: 10px;
-    padding-block: 13px;
+    gap: 9px;
+    padding-block: 12px;
   }
   .config-title {
     min-height: 53px;

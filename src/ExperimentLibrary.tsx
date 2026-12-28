@@ -3,11 +3,10 @@ import { ArrowLeft, ArrowRight, ChevronRight, Grid2x2, Play, Search } from 'luci
 import { names } from './app/RunList'
 import { type Config, type Field, registry } from './config'
 import { data } from './data'
-import { experiments, type Experiment } from './experiments'
+import { experiments, topics, type Experiment } from './experiments'
 import { mint, purple } from './plots'
 import { Modal } from './ui'
 
-const topics = [...new Set(experiments.map((e) => e.topic))]
 const searchable = experiments.map((e) => ({
   experiment: e,
   text: [
@@ -83,9 +82,13 @@ function Preview({
           </dd>
           <dt>Network</dt>
           <dd>
-            {c.model === 'Custom'
-              ? 'Custom'
-              : [c.model, c.depth + ' × ' + c.width, c.activation].join(' · ')}{' '}
+            {c.model === 'Custom' || c.model === 'Linear'
+              ? c.model
+              : [
+                  c.model,
+                  c.depth + ' × ' + c.width,
+                  ...(c.model === 'Deep linear' ? [] : [c.activation]),
+                ].join(' · ')}{' '}
             · {c.loss}
           </dd>
           <dt>Initialization</dt>
@@ -153,13 +156,21 @@ export default function ExperimentLibrary({
   close: () => void
 }) {
   const [query, search] = useState('')
-  const [choice, choose] = useState(initial ?? experiments[0])
+  const [choice, choose] = useState(initial)
   const [detail, showDetail] = useState(false)
   const terms = query.trim().toLowerCase().split(/\s+/)
   const matches = searchable
     .filter((item) => terms.every((word) => item.text.includes(word)))
     .map((item) => item.experiment)
-  const selected = matches.includes(choice) ? choice : matches[0]
+  // Prefer a title match over words scattered through the guide or dataset name.
+  const selected =
+    choice ??
+    matches.find((e) => terms.every((word) => e.title.toLowerCase().includes(word))) ??
+    matches[0]
+  function filter(value: string) {
+    search(value)
+    choose(undefined)
+  }
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
     list.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' })
@@ -175,14 +186,14 @@ export default function ExperimentLibrary({
               aria-label="Search presets"
               placeholder="Search presets"
               value={query}
-              onChange={(e) => search(e.target.value)}
+              onChange={(e) => filter(e.target.value)}
             />
           </label>
           <div className="preset-list" ref={list}>
             {!matches.length && (
               <p>
                 No presets match.{' '}
-                <button className="link" onClick={() => search('')}>
+                <button className="link" onClick={() => filter('')}>
                   Clear search
                 </button>
               </p>

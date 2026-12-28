@@ -3,7 +3,7 @@ import type { Score } from './sweep'
 
 export type Experiment = {
   title: string
-  topic: 'Optimization' | 'Signal flow' | 'Architectures' | 'Generalization' | 'Precision'
+  topic: 'Standard' | 'Optimization' | 'Signal flow' | 'Architectures' | 'Generalization' | 'Precision'
   question: string
   watch: string
   config: Config
@@ -33,6 +33,153 @@ const sgd = { optimizer: 'SGD', momentum: 0, lr: 0.1 }
 const seed = [7, 11]
 
 export const experiments: Experiment[] = [
+  {
+    title: 'Two moons · MLP',
+    topic: 'Standard',
+    question: 'How does a tanh network learn the bend between the moons?',
+    watch:
+      'Play the first 100 steps and watch the decision boundary curve. Compare widths at the same seed.',
+    config: checked(base),
+    axes: { width: [8, 32], seed },
+    score: 'Validation loss',
+  },
+  {
+    title: 'Logistic regression',
+    topic: 'Standard',
+    question: 'How well can a single straight boundary separate the moons?',
+    watch:
+      'Look for the errors near the tips of both moons. Compare with the default MLP on the same data.',
+    config: checked({ ...base, ...sgd, model: 'Linear', lr: 0.3 }),
+    axes: { lr: [0.1, 0.3], seed },
+    score: 'Accuracy',
+  },
+  {
+    title: 'XOR · Tiny MLP',
+    topic: 'Standard',
+    question: 'How many hidden units does it take to separate opposite quadrants?',
+    watch:
+      'Inspect the four tanh activations in Graph, then check how often a narrower model finds both diagonals.',
+    config: setup({ dataset: 'XOR', noise: 0, depth: 1, width: 4, lr: 0.04, steps: 300 }),
+    axes: { width: [2, 4, 8], seed },
+    score: 'Accuracy',
+    tensor: 'Tanh',
+  },
+  {
+    title: 'Circles · ReLU',
+    topic: 'Standard',
+    question: 'How does a ReLU network build a round boundary from straight segments?',
+    watch:
+      'Compare the corners of the learned boundary at different widths. Inspect the fraction of zero ReLU outputs.',
+    config: setup({ dataset: 'Circles', noise: 0.08, activation: 'ReLU', init: 'He' }),
+    axes: { width: [4, 16, 32], seed },
+    score: 'Validation loss',
+    tensor: 'ReLU',
+  },
+  {
+    title: 'Spirals · SiLU',
+    topic: 'Standard',
+    question: 'Does adding hidden layers help follow the spiral arms?',
+    watch: 'Watch the two arms take shape. Compare how close each boundary gets to the center.',
+    config: setup({
+      dataset: 'Spirals',
+      noise: 0.04,
+      activation: 'SiLU',
+      depth: 3,
+      width: 32,
+      steps: 360,
+    }),
+    axes: { depth: [1, 3], seed },
+    score: 'Accuracy',
+  },
+  {
+    title: 'Teacher · MSE',
+    topic: 'Standard',
+    question: 'Can a small student learn the teacher’s labels with squared error?',
+    watch: 'Compare validation accuracy across objectives. Their loss values use different scales.',
+    config: setup({ dataset: 'Teacher', noise: 0.03, loss: 'MSE', steps: 300 }),
+    axes: { loss: ['MSE', 'Cross-entropy'], seed },
+    score: 'Accuracy',
+  },
+  {
+    title: 'Deep linear',
+    topic: 'Standard',
+    question: 'What changes when the same linear decision rule is split across several matrices?',
+    watch:
+      'Follow the gradient norms of the first and last layers. Check that the boundary stays straight.',
+    config: setup({ ...sgd, model: 'Deep linear', depth: 3, lr: 0.05 }),
+    axes: { depth: [1, 3, 5], seed },
+    score: 'Training loss',
+    chart: 'By layer',
+  },
+  {
+    title: 'Residual MLP',
+    topic: 'Standard',
+    question: 'How does a shortcut affect the early layers of a deep model?',
+    watch:
+      'Follow the dashed paths in Graph. Compare the first layer’s gradient norm with shortcuts on and off.',
+    config: setup({ model: 'Residual', depth: 4, lr: 0.005 }),
+    axes: { model: ['MLP', 'Residual'], seed },
+    score: 'Validation loss',
+    chart: 'By layer',
+  },
+  {
+    title: '1D CNN',
+    topic: 'Standard',
+    question: 'Can shared filters over two coordinates learn XOR?',
+    watch:
+      'Inspect the zero-padded patches and follow each coordinate through the filters and token mean.',
+    config: setup({
+      model: 'CNN',
+      dataset: 'XOR',
+      width: 8,
+      activation: 'ReLU',
+      init: 'He',
+      noise: 0.02,
+    }),
+    axes: { width: [4, 8], seed },
+    score: 'Accuracy',
+    tensor: '1D patches',
+  },
+  {
+    title: 'Tiny Transformer',
+    topic: 'Standard',
+    question: 'Where does each coordinate attend when the model classifies two moons?',
+    watch:
+      'The first two rows of Softmax are one sample’s attention matrix. Compare the two rows early and late in training.',
+    config: setup({
+      model: 'Transformer',
+      depth: 1,
+      width: 8,
+      lr: 0.005,
+      activation: 'SiLU',
+      probeSize: 32,
+    }),
+    axes: { width: [4, 8], seed },
+    score: 'Validation loss',
+    tensor: 'Softmax',
+  },
+  {
+    title: 'SGD with momentum',
+    topic: 'Standard',
+    question: 'Does momentum speed up a small mini-batch run?',
+    watch:
+      'Compare the loss curves with and without momentum. Inspect the momentum buffer for W1 in Graph.',
+    config: setup({ ...sgd, momentum: 0.9, batch: 16, steps: 300 }),
+    axes: { momentum: [0, 0.9], seed },
+    score: 'Training loss',
+    tensor: 'W1',
+  },
+  {
+    title: 'BF16 weights',
+    topic: 'Standard',
+    question: 'What changes when the forward pass uses a BF16 copy of FP32 weights?',
+    watch:
+      'Switch between Value and Master weight in Graph. Compare validation loss with the FP32 baseline.',
+    config: setup({ precision: 'BF16 + master', backend: 'WASM' }),
+    axes: { precision: ['FP32', 'BF16 + master'], seed },
+    score: 'Validation loss',
+    tensor: 'W1',
+  },
   {
     title: 'Edge of stability',
     topic: 'Optimization',
@@ -318,6 +465,7 @@ export const experiments: Experiment[] = [
   },
 ]
 
+export const topics = [...new Set(experiments.map((e) => e.topic))]
 const byConfig = new Map(experiments.map((e) => [JSON.stringify(e.config), e]))
 export function presetFor(config: Config) {
   return byConfig.get(JSON.stringify(config))

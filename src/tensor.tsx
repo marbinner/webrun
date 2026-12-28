@@ -8,21 +8,18 @@ import {
   Pin,
   PinOff,
 } from 'lucide-react'
-import { Op, ops, isBatched } from './abi'
+import { Op, isBatched } from './abi'
 import { type Metric } from './app/useTrace'
 import { type View, type Floats } from './engine'
 import { download } from './export'
 import { fmt } from './format'
 import { type Graph, type Tensor } from './graph'
+import { operation, role, tensorName } from './graphLayout'
 import { symbolFor, spectrum } from './observables'
 import { Pick } from './plots'
 import { type Run } from './run'
+import { Connections, Glyph, shape } from './tensorIdentity'
 
-export function shape(p: Tensor, b: number) {
-  return [isBatched(p.op) ? b : 0, p.op !== Op.PARAM && p.rows === 1 ? 0 : p.rows, p.cols]
-    .filter((x) => x > 0)
-    .join(' × ')
-}
 // Preserve the significant digits of small gradients in the narrow readout.
 function entry(x: number) {
   if (!Number.isFinite(x)) return String(x)
@@ -72,26 +69,36 @@ function Heat({
     ctx.putImageData(img, 0, 0)
   }, [values, cols, rows, max])
   return (
-    <div className="tensorfield">
-      <canvas
-        aria-label={signal + ' heatmap'}
-        title={signal + ' · purple is negative, green is positive · scale ±' + entry(max)}
-        ref={ref}
-        onPointerDown={(e) => {
-          const b = e.currentTarget.getBoundingClientRect()
-          pick(
-            Math.min(cols - 1, Math.floor(((e.clientX - b.left) / b.width) * cols)) +
-              Math.min(rows - 1, Math.floor(((e.clientY - b.top) / b.height) * rows)) * cols,
-          )
-        }}
-      />
+    <>
+      <div className="tensorfield">
+        <canvas
+          aria-label={signal + ' heatmap'}
+          title={signal + ' · purple is negative, green is positive · scale ±' + entry(max)}
+          ref={ref}
+          onPointerDown={(e) => {
+            const b = e.currentTarget.getBoundingClientRect()
+            pick(
+              Math.min(cols - 1, Math.floor(((e.clientX - b.left) / b.width) * cols)) +
+                Math.min(rows - 1, Math.floor(((e.clientY - b.top) / b.height) * rows)) * cols,
+            )
+          }}
+        />
+        <div
+          style={{
+            left: (((idx % cols) + 0.5) / cols) * 100 + '%',
+            top: ((Math.floor(idx / cols) + 0.5) / rows) * 100 + '%',
+          }}
+        />
+      </div>
       <div
-        style={{
-          left: (((idx % cols) + 0.5) / cols) * 100 + '%',
-          top: ((Math.floor(idx / cols) + 0.5) / rows) * 100 + '%',
-        }}
-      />
-    </div>
+        className="signal-scale"
+        title="Each map uses its own range. Brightness scales with the square root of the magnitude."
+      >
+        <span>{fmt(-max, 3)}</span>
+        <i />
+        {fmt(max, 3)}
+      </div>
+    </>
   )
 }
 function stats(a: Floats) {
@@ -164,6 +171,7 @@ async function exportTensor(name: string, data: Record<string, Floats>) {
 }
 export function Details({
   node,
+  inLayer,
   run,
   view,
   g,
@@ -171,6 +179,7 @@ export function Details({
   track,
 }: {
   node: Tensor
+  inLayer: boolean
   run: Run
   view: View
   g: Graph
@@ -247,11 +256,10 @@ export function Details({
   const line = run.c.batch === 1 ? 'sample' : 'batch'
   return (
     <>
-      <div className="tensor-title">
-        <h2>{node.name}</h2>
-        <span className="dim">
-          #{node.id} · {ops[node.op]}
-        </span>
+      <div className="tensor-title" data-role={role(g, node)}>
+        <Glyph p={node} />
+        <h2>{tensorName(node)}</h2>
+        <small>#{node.id}</small>
         <span className="spacer" />
         <button
           title={exporting ? 'Preparing CSV' : 'Export tensor'}
@@ -269,9 +277,14 @@ export function Details({
           <Download />
         </button>
       </div>
+      <div className="tensor-kind" data-role={role(g, node)}>
+        <b>{role(g, node)}</b> · {operation(g, node)}
+        {inLayer && ' · Layer ' + node.layer}
+      </div>
       <p className="dim mono">
         [{shape(node, run.c.batch)}] · {arr instanceof Float64Array ? 'FP64' : 'FP32'} · step {view.t}
       </p>
+      <Connections g={g} node={node} select={select} />
       <div className="tensor-toolbar">
         <Pick label="Tensor signal" options={Object.keys(data)} value={mode} set={choose} />
         <button
@@ -425,6 +438,7 @@ export function Details({
           Δ vs step {pinned.t} <b>{fmt(arr[idx] - pinned.data[idx], 7)}</b>
         </p>
       )}
+      <h3 className="stats-title">{mode} statistics</h3>
       <Histogram arr={arr} min={desc.Min} max={desc.Max} />
       {node.cols > 1 && arr.length / node.cols > 1 && <Spectrum a={arr} cols={node.cols} />}
       <div className="stats">
@@ -465,13 +479,6 @@ export function Details({
           </div>
         </details>
       )}
-      <div className="node-links">
-        {node.from.map((a, i) => (
-          <button className="link" key={i} onClick={() => select(a)}>
-            ← #{a} {g.nodes[a].name}
-          </button>
-        ))}
-      </div>
       <div className="source">
         {source} ·{' '}
         {isGPU || view.from !== view.t ? 'loss drift ' + drift.toExponential(2) : 'WASM evaluation'}

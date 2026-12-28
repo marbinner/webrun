@@ -458,7 +458,7 @@ export function Plot({
         }}
         onPointerLeave={() => onHover()}
       >
-        {w > 0 && h > 30 && (
+        {w > 0 && h > 30 && series.length > 0 && (
           <svg width={w} height={h} aria-label={title + ' over training steps'}>
             <defs>
               <linearGradient x1="0" x2="0" y1="0" y2="1" id={id}>

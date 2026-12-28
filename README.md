@@ -11,18 +11,22 @@ files, including the fonts, worker and WebAssembly module.
 
 ## Experiment presets
 
-Open [**Presets**](docs/presets.png) in the top bar. Search the 20 examples by
-topic, dataset, model or optimizer. Each shows the training points, a question,
-the starting settings and a suggestion for what to inspect.
+Use **Preset** in the Experiment pane to load any of 12 standard setups or
+20 guided experiments. This changes the draft. The displayed run stays intact
+until you start another one. Editing the draft switches the picker to **Custom
+settings**. Reset returns to **Two moons · MLP**.
 
-- **Run preset** starts a new run. Click the experiment name in the sidebar
-  to revisit the guide. **Load settings** lets you make changes before training.
+- Open the book beside the picker or [**Presets**](docs/presets.png) in the
+  top bar to search by topic, dataset, model or optimizer. Each guide shows
+  the training points, a question, the starting settings and what to inspect.
+- **Run preset** starts a new run. **Load settings** lets you edit it first.
 - **Preview sweep** opens an editable comparison in Sweeps. Check the axes
   and run count before starting. **Show last sweep** returns to the previous
   results until you start a new sweep.
 
 | Topic | Try this first | What to look for |
 | --- | --- | --- |
+| Standard | XOR · Tiny MLP | Inspect four tanh activations, then vary the width across two seeds. |
 | Optimization | Edge of stability | Compare the loss spike near step 82 with the Hessian curve and the dashed 2/η reference. Fork before the spike. |
 | Signal flow | Two paths, one gradient | In Graph, check that the two contributions at `h` sum to the gradient at the same index. |
 | Architectures | Attention in two dimensions | Inspect the two rows of attention probabilities for one example. |
@@ -38,8 +42,12 @@ the starting settings and a suggestion for what to inspect.
 2. **Sweeps** opens with a 24-run comparison of learning rates, widths and
    seeds. Start **Quick**, click a heatmap cell and compare the trajectories.
    Choose **Open** on a saved trial or **Replay** on a metrics-only trial.
-3. In [Graph](docs/graph.png), each node shows the RMS of its values (v) and
-   loss gradients (∇). Select a tensor and click either heatmap to see the
+3. Read [Graph](docs/graph.png) from top to bottom. Colors and symbols
+   identify tensor roles. Parameters enter from the left and dashed lines
+   show connections that skip rows. Switch **Tensors** to **Layers** to see
+   each dense layer's output. Use **Inputs** and **Used by** to follow a
+   connection in either direction. Each node shows the RMS of its values (v)
+   and loss gradients (∇). Select a tensor and click either heatmap to see the
    same entry in both. The maps scale independently. Green is positive and
    purple is negative. Hover over either reading for full precision or choose
    **Raw values** for a table. The underlined signal controls tracking,

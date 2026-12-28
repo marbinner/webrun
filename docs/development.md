@@ -7,7 +7,8 @@ Start with the [local setup](../README.md#develop-locally). The browser runs the
 | Change | Start here | What to check |
 | --- | --- | --- |
 | Experiment option | [config.ts](../src/config.ts) | Defaults, registry constraints, imported configurations and expanded sweep axes |
-| Guided preset | [experiments.ts](../src/experiments.ts) and [ExperimentLibrary.tsx](../src/ExperimentLibrary.tsx) | Include the starting configuration in the sweep. The first two axes set the heatmap orientation. Verify the suggested chart, tensor and score. |
+| Experiment preset | [experiments.ts](../src/experiments.ts) feeds the [Experiment pane](../src/controls.tsx) and [library](../src/ExperimentLibrary.tsx) | Give each preset a unique title and configuration. Include the starting configuration in the sweep. The first two axes set the heatmap orientation. Verify the suggested chart, tensor and score. |
+| Graph view | [graphLayout.ts](../src/graphLayout.ts), [tensorIdentity.tsx](../src/tensorIdentity.tsx) and [inspector.tsx](../src/inspector.tsx) | Keep every tensor reachable. Test narrow and wide layouts in both detail modes. Grouped layers must preserve external edges. |
 | Dataset or batch sampling | [data.ts](../src/data.ts) | Reproducible data, validation split and batch IDs at any step |
 | Architecture or objective | [graph.ts](../src/graph.ts) | Tensor shapes, parameter offsets, memory estimates and [equations](../src/setup.tsx) |
 | Tensor operation or precision | [abi.ts](../src/abi.ts), [Rust graph](../engine/src/graph.rs) and [engine.ts](../src/engine.ts) | Forward pass, adjoints, Hessian-vector products and checkpoint round trips |
@@ -45,7 +46,7 @@ Start with the [local setup](../README.md#develop-locally). The browser runs the
 The domain suite validates each preset and expands its comparison through
 the sweep editor's text format. The engine tests train every starting configuration.
 Run `WEBRUN_PRESETS=1 node tests/engine.mjs` after building WASM to train all
-327 sweep trials with their configured validation and Hessian probes.
+381 sweep trials with their configured validation and Hessian probes.
 
 Run `npm run check` for formatting, TypeScript and Rust lint checks. Run `node tests/domain.mjs` for sweep planning and run history without a browser. Run `npm test` for the production build, numerical references and browser checks. The [extended checks](../README.md#verify-and-publish) exercise a real GPU and the full sweep matrix.
 

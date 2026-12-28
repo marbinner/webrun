@@ -1,15 +1,39 @@
 .preset-trigger {
   color: #ddd9e9;
 }
-.preset-name {
-  min-width: 0;
-  color: var(--accent);
-  font-size: 14px;
+.preset-control {
+  display: flex;
+  align-items: center;
   gap: 4px;
+  margin: -3px calc(var(--sidepad) - 5px) 13px var(--sidepad);
 }
-.preset-name span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.preset-control label {
+  flex: 1;
+}
+.preset-control label span {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+  font-size: 11px;
+}
+.preset-control select {
+  height: 33px;
+  padding-left: 54px;
+  font-size: 12px;
+  color: #d3beff;
+  background: #24212e;
+  border-color: #413751;
+}
+.preset-control select:hover {
+  border-color: var(--accent);
+}
+@media (max-height: 895px) {
+  .preset-control {
+    margin-bottom: 9px;
+  }
 }
 .study-name {
   color: var(--accent);

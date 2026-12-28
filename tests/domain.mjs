@@ -9,6 +9,7 @@ try {
   const load = (name) => server.ssrLoadModule('/src/' + name + '.ts')
   const { base, study, mini, full, pilot, expand } = await load('config')
   const { validate } = await load('graph')
+  const { graphLayout, cardWidth, cardHeight, role } = await load('graphLayout')
   const { compatible, denseLayout } = await load('gpu-layout')
   const { groupTasks, profile } = await load('execution')
   const { planSweep, estimateSweep, summarize } = await load('sweep')
@@ -16,12 +17,62 @@ try {
   const { csv } = await load('export')
   const { experiments, presetFor } = await load('experiments')
   const { scores, axesText, parsed } = await load('sweep')
+  function checkGraph(g) {
+    for (const grouped of [false, true])
+      for (const narrow of [false, true]) {
+        const { cards, bands, byId, wires, width, height } = graphLayout(g, grouped, narrow)
+        assert.equal(byId.size, g.nodes.length)
+        assert.equal(bands.length, g.layers)
+        if (!grouped) assert.equal(cards.length, g.nodes.length)
+        const seen = new Set()
+        for (const card of cards) {
+          assert.ok(card.x >= 0 && card.x + cardWidth <= width)
+          assert.ok(card.y >= 0 && card.y + cardHeight <= height)
+          for (const other of seen) {
+            assert.ok(
+              Math.abs(card.x - other.x) >= cardWidth || Math.abs(card.y - other.y) >= cardHeight,
+            )
+          }
+          for (const member of card.members) assert.equal(byId.get(member.id), card)
+          seen.add(card)
+        }
+        // Collapsing layers may hide internal edges, never connections between groups.
+        const expected = new Set()
+        for (const node of g.nodes) {
+          const dest = byId.get(node.id)
+          for (const input of node.from) {
+            const src = byId.get(input)
+            if (src !== dest) expected.add(src.tensor.id + '-' + dest.tensor.id)
+          }
+        }
+        assert.equal(wires.length, expected.size)
+        for (const { from, to, path } of wires) {
+          assert.ok(expected.delete(from + '-' + to))
+          assert.doesNotMatch(path, /NaN|Infinity/)
+        }
+      }
+  }
+  const branch = validate({
+    ...base,
+    model: 'Custom',
+    graph: 'h = dense(x, 4)\na = tanh(h)\nout = dense(add(a, h), 1)\nunused = sin(out)',
+    loss: 'Custom',
+    objective: 'square(out)',
+  })
+  checkGraph(branch)
+  assert.equal(role(branch, branch.nodes[branch.output + 1]), 'Activation')
+  assert.equal(role(branch, branch.nodes.at(-1)), 'Loss')
+  const residual = graphLayout(branch, true, false)
+  assert.ok(residual.wires.some((w) => w.skip))
+  assert.notEqual(residual.byId.get(5), residual.byId.get(6))
+  assert.equal(presetFor(base).topic, 'Standard')
   const titles = new Set()
   let trials = 0
   for (const e of experiments) {
     assert.ok(!titles.has(e.title), e.title)
     titles.add(e.title)
     const g = validate(e.config)
+    checkGraph(g)
     if (e.tensor)
       assert.ok(
         g.nodes.find((n) => n.name === e.tensor),

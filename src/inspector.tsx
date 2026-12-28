@@ -1,64 +1,202 @@
-import { useMemo, useRef, useState } from 'react'
-import { Graph as Layout, layout } from '@dagrejs/dagre'
-import { Braces, Minus, Plus, Scan } from 'lucide-react'
-import { type Metric } from './app/useTrace'
-import { type View } from './engine'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  Braces,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  LocateFixed,
+  Minus,
+  Plus,
+  Scan,
+} from 'lucide-react'
+import type { Metric } from './app/useTrace'
+import type { View } from './engine'
 import { fmt } from './format'
-import { type Graph, type Tensor } from './graph'
-import { Hint, Pick, mint, purple, useSize } from './plots'
-import { type Run } from './run'
-import { Details, shape } from './tensor'
+import type { Graph, Tensor } from './graph'
+import {
+  cardHeight,
+  cardWidth,
+  graphLayout,
+  operation,
+  role,
+  roles,
+  tensorName,
+  type GraphMap,
+} from './graphLayout'
+import { Hint, Pick, useSize } from './plots'
+import type { Run } from './run'
+import { Details } from './tensor'
+import { Glyph, shape } from './tensorIdentity'
 
 const both = 'Value & gradient RMS'
+const directions = ['normal', 'incoming', 'outgoing'] as const
 
-function shade(color: string, rms: number | undefined, max: number) {
-  const strength = Math.sqrt((rms || 0) / max) * 24
-  return `color-mix(in srgb, ${color} ${strength}%, #202129)`
+function Wires({ map, active }: { map: GraphMap; active: number }) {
+  return (
+    <svg className="graph-wires" width={map.width} height={map.height} aria-hidden="true">
+      <defs>
+        {directions.map((d) => (
+          <marker
+            key={d}
+            id={'arrow-' + d}
+            viewBox="0 0 10 10"
+            markerWidth="5"
+            markerHeight="5"
+            refX="9"
+            refY="5"
+            orient="auto"
+          >
+            <path d="M0 0L10 5L0 10Z" className={d} fill="currentColor" />
+          </marker>
+        ))}
+      </defs>
+      {map.wires.map(({ from, to, path, skip }) => {
+        const direction = to === active ? 'incoming' : from === active ? 'outgoing' : 'normal'
+        return (
+          <path
+            key={from + '-' + to}
+            d={path}
+            className={direction}
+            stroke="currentColor"
+            fill="none"
+            strokeWidth={direction === 'normal' ? 1.5 : 2.3}
+            strokeDasharray={skip && direction === 'normal' ? '5 3' : undefined}
+            markerEnd={'url(#arrow-' + direction + ')'}
+          />
+        )
+      })}
+    </svg>
+  )
 }
 
-function positions(g: Graph, summary: boolean) {
-  const graph = new Layout()
-    .setGraph({
-      rankdir: 'TB',
-      nodesep: 26,
-      ranksep: 30,
-      marginx: 15,
-      marginy: 15,
-      ranker: 'longest-path',
-    })
-    .setDefaultEdgeLabel(() => ({}))
-  const id = (t: Tensor) => String(summary && t.layer > 0 && t.id <= g.output ? 'L' + t.layer : t.id)
-  const contents = new Map<string, Tensor[]>()
-  for (const t of g.nodes) {
-    const k = id(t)
-    if (!contents.has(k)) {
-      contents.set(k, [])
-      graph.setNode(k, { width: 196, height: 58 })
-    }
-    contents.get(k)!.push(t)
-    for (const src of t.from) {
-      const parent = id(g.nodes[src])
-      if (parent !== k) graph.setEdge(parent, k)
-    }
-  }
-  layout(graph)
-  return {
-    width: graph.graph().width!,
-    height: graph.graph().height!,
-    nodes: graph.nodes().map((key) => ({ key, ...graph.node(key), values: contents.get(key)! })),
-    edges: graph.edges().map((e) => ({ from: e.v, to: e.w, points: graph.edge(e).points })),
-  }
+function stageLabel(band: GraphMap['bands'][number], narrow: boolean, summary: boolean) {
+  return (
+    <div
+      className="stage-label"
+      style={{
+        width: cardWidth,
+        height: narrow && !summary ? 18 : cardHeight,
+        top: narrow && !summary ? -13 : 7,
+        ...(summary || narrow ? { left: 10 } : { right: 10 }),
+      }}
+    >
+      <b>{band.caption}</b>
+      <span>{band.detail}</span>
+    </div>
+  )
 }
-export function Inspector({
-  graph,
-  run,
-  step,
-  node,
-  select,
-  track,
+
+function Diagram({
+  map,
+  g,
+  batch,
+  mode,
+  zoom,
   view,
-  open,
+  focus,
+  select,
+  narrow,
+  summary,
 }: {
+  map: GraphMap
+  g: Graph
+  batch: number
+  mode: string
+  zoom: number
+  view?: View
+  focus: Tensor
+  select: (id: number) => void
+  narrow: boolean
+  summary: boolean
+}) {
+  const [hover, setHover] = useState<number>()
+  const selected = map.byId.get(focus.id)!
+  const active = hover ?? selected.tensor.id
+  let max = 0
+  if (mode !== both)
+    for (const { tensor } of map.cards) {
+      const row = view?.stats[tensor.id]
+      const n = mode === 'Value RMS' ? row?.v : row?.g
+      if (n && Number.isFinite(n)) max = Math.max(max, n)
+    }
+  return (
+    <div
+      className="graph-area"
+      style={{ width: map.width * zoom, height: map.height * zoom }}
+      onMouseLeave={() => setHover(undefined)}
+    >
+      <div
+        className={'diagram' + (narrow ? ' narrow' : '') + (summary ? ' summary' : '')}
+        style={{ width: map.width, height: map.height, transform: 'scale(' + zoom + ')' }}
+      >
+        {map.bands.map((band) => (
+          <div
+            className="layer-band"
+            key={band.layer}
+            style={{ top: band.y, width: map.bodyWidth - 24, height: band.height }}
+          >
+            {stageLabel(band, narrow, summary)}
+          </div>
+        ))}
+        <Wires map={map} active={active} />
+        {map.cards.map((card) => {
+          const p = card.tensor,
+            s = view?.stats[p.id]
+          const group = card.members.length > 1
+          const value = mode === 'Value RMS' ? s?.v : s?.g
+          const strength = max && value && Number.isFinite(value) ? Math.sqrt(value / max) * 35 : 0
+          const label = group ? 'Layer ' + p.layer + ' output' : operation(g, p)
+          return (
+            <button
+              key={p.id}
+              className="tensor-node"
+              data-role={role(g, p)}
+              data-tensor={p.id}
+              aria-pressed={card === selected}
+              style={{
+                width: cardWidth,
+                height: cardHeight,
+                left: card.x,
+                top: card.y,
+                background:
+                  mode === both
+                    ? undefined
+                    : `color-mix(in srgb, ${mode === 'Value RMS' ? 'var(--accent)' : 'var(--green)'} ${strength}%,#202129)`,
+              }}
+              title={card.title + ' · ' + label + ' · #' + p.id + ' [' + shape(p, batch) + ']'}
+              onMouseEnter={() => setHover(p.id)}
+              onMouseLeave={() => setHover(undefined)}
+              onClick={() => select(p.id)}
+            >
+              <span className="node-title">
+                <Glyph p={p} group={group} />
+                <b>{card.title}</b>
+                <small>#{p.id}</small>
+                <span className="node-shape">{shape(p, batch).replaceAll(' ', '')}</span>
+              </span>
+              <span className="node-signals">
+                {mode !== 'Gradient RMS' && (
+                  <span className="node-value" title={'Value RMS · ' + (s?.v ?? '—')}>
+                    <i>{mode === both ? 'v' : 'Value'}</i>
+                    {fmt(s?.v)}
+                  </span>
+                )}
+                {mode !== 'Value RMS' && (
+                  <span className="node-gradient" title={'Gradient RMS · ' + (s?.g ?? '—')}>
+                    <i>{mode === both ? '∇' : 'Gradient'}</i>
+                    {fmt(s?.g)}
+                  </span>
+                )}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+type Props = {
   graph: Graph
   run: Run
   step: number
@@ -67,29 +205,70 @@ export function Inspector({
   track: (m: Metric) => void
   view?: View
   open: () => void
-}) {
-  const [group, set] = useState('Tensors'),
-    [mode, color] = useState(both),
-    [zoom, scale] = useState(0.9)
+}
+
+export function Inspector({ graph, run, step, node, select, track, view, open }: Props) {
+  const [group, setGroup] = useState('Tensors')
+  const [mode, color] = useState(both)
+  const [manual, scale] = useState<number | 'fit'>()
   const { ref, w, h } = useSize()
-  const map = useMemo(() => positions(graph, group === 'Layers'), [graph, group])
+  const narrow = w > 0 && w < 565,
+    summary = group === 'Layers'
+  const map = useMemo(() => graphLayout(graph, summary, narrow), [graph, summary, narrow])
   const focus = graph.nodes[node] ?? graph.nodes[0]
-  const selected = map.nodes.find((n) => n.values.includes(focus))
+  const selected = map.byId.get(focus.id)!
   const drag = useRef<number[]>([])
-  let maxValue = 1e-12,
-    maxGradient = 1e-12
-  for (const s of view?.stats ?? []) {
-    maxValue = Math.max(maxValue, s.v)
-    maxGradient = Math.max(maxGradient, s.g)
+  const body = useRef<HTMLDivElement>(null)
+  const fit = w && h ? Math.min(1.15, (w - 4) / map.width, (h - 4) / map.height) : 1
+  // Preserve legibility on deep graphs. Fit graph remains available for an overview.
+  const normal = Math.max(0.7, Math.min(1.05, (w - 4) / map.width, Math.max(0.85, fit)))
+  const zoom = manual === 'fit' ? fit : (manual ?? normal)
+  const targets = useMemo(
+    () => new Set(map.cards.map(({ tensor }) => role(graph, tensor))),
+    [graph, map],
+  )
+
+  function center() {
+    const el = ref.current!
+    el.scrollTo(
+      (selected.x + cardWidth / 2) * zoom - el.clientWidth / 2,
+      (selected.y + cardHeight / 2) * zoom - el.clientHeight / 2,
+    )
+  }
+  useLayoutEffect(() => {
+    const el = ref.current!
+    const x = selected.x * zoom,
+      y = selected.y * zoom
+    if (
+      x < el.scrollLeft ||
+      y < el.scrollTop ||
+      x + cardWidth * zoom > el.scrollLeft + el.clientWidth ||
+      y + cardHeight * zoom > el.scrollTop + el.clientHeight
+    )
+      center()
+  }, [selected, zoom, w, h])
+  useLayoutEffect(() => {
+    body.current!.scrollTop = 0
+  }, [focus])
+  function choose(id: number) {
+    if (summary && map.byId.get(id)?.tensor.id !== id) changeGroup('Tensors')
+    if (id === node) center()
+    else select(id)
+  }
+  function changeGroup(next: string) {
+    setGroup(next)
+    scale(undefined)
+    const output = map.layers.get(focus.id)?.members.at(-1)
+    if (next === 'Layers' && output && output.id !== focus.id) select(output.id)
   }
   return (
     <div className="inspector">
       <div className="pane graph">
         <div className="graph-head">
           <h3>Network graph</h3>
-          <Hint text="Drag to pan. Each node shows the root mean square of its values (v) and loss gradients (∇), shaded independently. Layers show the last tensor in each group. Select a node to inspect individual entries." />
+          <Hint text="Read from top to bottom. Parameters enter from the left. Dashed arrows skip steps in the diagram. Switch to Layers to group each matrix product with its bias and activation. Drag empty space to pan." />
           <span className="spacer" />
-          <Pick value={group} set={set} options={['Tensors', 'Layers']} label="Graph detail" />
+          <Pick value={group} set={changeGroup} options={['Tensors', 'Layers']} label="Graph detail" />
           <Pick
             value={mode}
             set={color}
@@ -99,6 +278,16 @@ export function Inspector({
           <button className="icon" title="Edit graph" onClick={open}>
             <Braces />
           </button>
+        </div>
+        <div className="graph-legend">
+          {roles
+            .filter((name) => targets.has(name))
+            .map((name) => (
+              <span data-role={name} key={name}>
+                <i />
+                {name}
+              </span>
+            ))}
         </div>
         <div
           className="graph-scroll"
@@ -117,130 +306,103 @@ export function Inspector({
             }
           }}
         >
-          <div className="graph-area" style={{ width: map.width * zoom, height: map.height * zoom }}>
-            <div
-              style={{
-                width: map.width,
-                height: map.height,
-                transform: 'scale(' + zoom + ')',
-                transformOrigin: 'top left',
-                position: 'absolute',
-              }}
-            >
-              <svg width={map.width} height={map.height}>
-                <defs>
-                  <marker
-                    id="arrow"
-                    viewBox="0 0 10 10"
-                    markerWidth="6"
-                    markerHeight="6"
-                    refX="9"
-                    refY="5"
-                    orient="auto"
-                  >
-                    <path d="M0 0L10 5L0 10Z" fill="#8b8a9a" />
-                  </marker>
-                </defs>
-                {map.edges.map((e, i) => (
-                  <polyline
-                    key={i}
-                    points={e.points.map((p: { x: number; y: number }) => p.x + ',' + p.y).join(' ')}
-                    markerEnd="url(#arrow)"
-                    stroke={
-                      selected && (e.from === selected.key || e.to === selected.key) ? purple : '#595b6a'
-                    }
-                    fill="none"
-                    strokeWidth="1.4"
-                  />
-                ))}
-              </svg>
-              {map.nodes.map((p) => {
-                const v = p.values.at(-1)!,
-                  s = view?.stats[v.id]
-                const title = p.values.length > 1 ? 'Layer ' + v.layer : v.name
-                const valueColor = shade(purple, s?.v, maxValue)
-                const gradientColor = shade(mint, s?.g, maxGradient)
-                return (
-                  <button
-                    key={p.key}
-                    className={'tensor-node ' + (p === selected ? 'selected' : '')}
-                    style={{
-                      width: p.width,
-                      height: p.height,
-                      left: p.x - p.width / 2,
-                      top: p.y - p.height / 2,
-                      background:
-                        mode === both
-                          ? `linear-gradient(100deg, ${valueColor} 20%, ${gradientColor} 80%)`
-                          : mode === 'Value RMS'
-                            ? valueColor
-                            : gradientColor,
-                    }}
-                    onClick={() => select(v.id)}
-                  >
-                    <span>
-                      <b title={title}>{title}</b>
-                      <small>#{v.id}</small>
-                      <small className="node-shape">{shape(v, run.c.batch)}</small>
-                    </span>
-                    <span className="mono">
-                      {mode !== 'Gradient RMS' && (
-                        <span className="node-value" title="Value RMS">
-                          {mode === both ? 'v' : 'Value'} {fmt(s?.v, 3)}
-                        </span>
-                      )}
-                      {mode !== 'Value RMS' && (
-                        <span className="node-gradient" title="Gradient RMS">
-                          {mode === both ? '∇' : 'Gradient'} {fmt(s?.g, 3)}
-                        </span>
-                      )}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
+          <Diagram
+            map={map}
+            g={graph}
+            batch={run.c.batch}
+            mode={mode}
+            zoom={zoom}
+            focus={focus}
+            view={view}
+            select={choose}
+            narrow={narrow}
+            summary={summary}
+          />
         </div>
         <div className="zoom">
-          <button className="icon" title="Zoom out" onClick={() => scale(Math.max(0.1, zoom - 0.1))}>
+          <button
+            className="icon"
+            title="Zoom out"
+            onClick={() => scale(Math.max(Math.min(fit, 0.1), zoom - 0.1))}
+          >
             <Minus />
           </button>
-          <button onClick={() => scale(1)}>{Math.round(100 * zoom)}%</button>
+          <button title="Reset zoom" onClick={() => scale(undefined)}>
+            {Math.round(100 * zoom)}%
+          </button>
           <button className="icon" title="Zoom in" onClick={() => scale(Math.min(2, zoom + 0.1))}>
             <Plus />
           </button>
-          <button
-            className="icon"
-            title="Fit graph"
-            onClick={() => scale(Math.min(1.5, w / map.width, h / map.height))}
-          >
+          <button className="icon" title="Fit graph" onClick={() => scale('fit')}>
             <Scan />
           </button>
+          <button className="icon" title="Center selected tensor" onClick={center}>
+            <LocateFixed />
+          </button>
+          <span className="spacer" />
+          <div className="rms-key">
+            {mode !== 'Gradient RMS' && (
+              <span>
+                <i>v</i> Value
+              </span>
+            )}
+            {mode !== 'Value RMS' && (
+              <span className="grad">
+                <i>∇</i> Gradient
+              </span>
+            )}
+            <Hint text="Root mean square across all tensor entries. Gradient means the derivative of the loss with respect to this tensor. Select one signal to shade cards by its RMS." />
+          </div>
         </div>
       </div>
       <div className="pane tensor">
         <div className="graph-head">
           <h3>Tensor inspector</h3>
           <span className="spacer" />
-          <span className="dim">{graph.nodes.length} tensors</span>
+          <button
+            className="icon"
+            title="Previous tensor"
+            disabled={!node}
+            onClick={() => choose(node - 1)}
+          >
+            <ChevronLeft />
+          </button>
+          <label className="pick tensor-jump">
+            {graph.nodes.length} tensors
+            <ChevronDown />
+            <select
+              value={focus.id}
+              aria-label="Inspect tensor"
+              onChange={(e) => choose(+e.target.value)}
+            >
+              {graph.nodes.map((p) => (
+                <option key={p.id} value={p.id}>
+                  #{p.id} · {tensorName(p)} [{shape(p, run.c.batch)}] · {role(graph, p)}
+                  {map.layers.has(p.id) && ' · Layer ' + p.layer}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="icon"
+            title="Next tensor"
+            disabled={node === graph.nodes.length - 1}
+            onClick={() => choose(node + 1)}
+          >
+            <ChevronRight />
+          </button>
         </div>
-        <div className="tensor-body">
-          <select value={focus.id} aria-label="Inspect tensor" onChange={(e) => select(+e.target.value)}>
-            {graph.nodes.map((p) => (
-              <option key={p.id} value={p.id}>
-                #{p.id} · {p.name} [{shape(p, run.c.batch)}]
-              </option>
-            ))}
-          </select>
+        <div className="tensor-body" ref={body}>
           {view?.node === focus.id && view.t !== step && <small>Evaluating step {step}…</small>}
           {view?.node === focus.id ? (
             <Details
               key={focus.id}
               node={focus}
+              inLayer={map.layers.has(focus.id)}
               run={run}
               g={graph}
               view={view}
-              select={select}
+              select={choose}
               track={track}
             />
           ) : (
