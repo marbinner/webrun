@@ -5,7 +5,9 @@ struct Command {
   inputs: u32, outputs: u32, x: u32, y: u32,
   param: u32, layer: u32, depth: u32, activation: u32,
   slot: u32, bf16: u32, adam: u32, loss: u32,
-  coefA: f32, coefB: f32, coefC: f32, sampleWidth: u32,
+  coefA: f32, coefB: f32, coefC: f32, mu: f32,
+  coefD: f32, sampleWidth: u32,
+  // vec4 alignment puts the first boundary at word 24.
   boundaries: array<vec4u, 9>,
 }
 
@@ -85,6 +87,11 @@ fn activation(x: f32, index: u32) -> f32 {
       delta[index] = (gain-v*m)/h + x*m;
       return x*h + v;
     }
+    case 10u: {
+      let result = bend(x);
+      delta[index] = result.y;
+      return result.x;
+    }
     default: { return x; }
   }
 }
@@ -95,7 +102,7 @@ fn derivative(index: u32) -> f32 {
     case 0u: { return 1. - y * y; }
     case 1u: { return select(0., 1., y > 0.); }
     case 3u: { return y * (1. - y); }
-    case 6u, 7u, 8u, 9u: { return delta[index]; }
+    case 6u, 7u, 8u, 9u, 10u: { return delta[index]; }
     default: { return 1.; }
   }
 }

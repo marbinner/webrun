@@ -38,6 +38,11 @@ export function recipes(p: Tensor, c: Config): Metric[] {
     all.splice(
       2,
       0,
+      { name: 'Update condition number', expr: `condition_number(stored_update(${x}))` },
+      { name: 'Gradient condition number', expr: `condition_number(grad(${x}))` },
+      { name: 'Update stable rank', expr: `stable_rank(stored_update(${x}))` },
+      { name: 'Update numerical rank', expr: `numerical_rank(stored_update(${x}))` },
+      { name: 'Descent alignment', expr: `-cosine(grad(${x}), stored_update(${x}))` },
       { name: 'Relative update', expr: `norm(update(${x})) / norm(${x})` },
       { name: 'Updates below one ULP', expr: `fraction(abs(update(${x})) < ulp(${x}))` },
       { name: 'First example gradient', expr: `norm(samplegrad(${x}, 0))` },
@@ -143,6 +148,12 @@ export function MetricEditor({
             update(W1) is the proposed signed change. stored_update(W1) is the visible change after
             rounding. Both preview one update at the selected state, including the final state. ulp(W1)
             gives the spacing of its storage format.
+          </p>
+          <p>
+            condition_number, numerical_rank and stable_rank accept matrices such as W1, grad(W1) or
+            stored_update(W1). The condition number is σmax / σmin. A triangle marks ∞ for a
+            rank-deficient matrix. Stable rank is the squared Frobenius norm divided by σmax². The zero
+            matrix has rank zero and both ratios are undefined.
           </p>
           <p>
             Combine + − * / &lt; &gt; with abs, mean, min, max, std, norm, rms, quantile, fraction,
@@ -332,6 +343,8 @@ export function Metrics({
                 [
                   'Gradient to weight ratio',
                   'Momentum alignment',
+                  'Update condition number',
+                  'Gradient condition number',
                   'Relative update',
                   'Updates below one ULP',
                 ].includes(m.name),

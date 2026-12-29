@@ -1,3 +1,5 @@
+import type { Graph } from '../graph'
+import { useUpdatePanels } from './UpdatePanels'
 import { Events, StudyDialog } from './Stability'
 import { analyze, supportsRatio } from '../stability'
 import { ImagePredictions } from './ImagePredictions'
@@ -27,6 +29,7 @@ function latestMeasurement(rows: Run['rows'], t: number, key: 'acc' | 'lambda') 
 }
 
 export function Dashboard({
+  graph,
   run: r,
   other,
   t,
@@ -35,6 +38,7 @@ export function Dashboard({
   onVisibility,
   previewSweep,
 }: {
+  graph: Graph
   run: Run
   other?: Run
   t: number
@@ -68,6 +72,7 @@ export function Dashboard({
     hover,
     onHover,
   }
+  const updates = useUpdatePanels(graph, r, other, props)
   const valid = latestMeasurement(rows, t, 'acc')
   const probe = latestMeasurement(rows, t, 'lambda')
   // Rows append in place during training. Cursor movement and inspection
@@ -280,6 +285,7 @@ export function Dashboard({
               ]
             : []),
           ...observations.map(({ id, ...plot }) => ({ id, content: <Plot {...props} {...plot} /> })),
+          ...updates,
           ...standard.map(({ id, ...plot }) => ({ id, content: <Plot {...props} {...plot} /> })),
         ]}
       />

@@ -1,4 +1,5 @@
 import { imageSets } from './images'
+import bend from './bend.wgsl?raw'
 import source from './train.wgsl?raw'
 import { type Config, lrAt } from './config'
 import { data, batchIDs } from './data'
@@ -9,7 +10,7 @@ export async function device() {
   const adapter = await navigator.gpu?.requestAdapter()
   if (!adapter) throw Error('WebGPU is unavailable on this browser or device.')
   const dev = await adapter.requestDevice()
-  const mod = dev.createShaderModule({ code: source })
+  const mod = dev.createShaderModule({ code: source + '\n' + bend })
   const errors = (await mod.getCompilationInfo()).messages.filter((m) => m.type === 'error')
   if (errors.length) throw Error(errors.map((m) => m.lineNum + ' ' + m.message).join('; '))
   const group = dev.createBindGroupLayout({
@@ -96,7 +97,7 @@ export class GpuBatch {
     for (let slot = 0; slot < chunk; slot++) {
       for (let i = 0; i <= depth; i++) {
         const offset = slot * this.stepStride + i * stride
-        if (i === depth) commands.set(boundaries, offset / 4 + 20)
+        if (i === depth) commands.set(boundaries, offset / 4 + 24)
         commands.set(
           [
             ...command(i),
@@ -153,7 +154,7 @@ export class GpuBatch {
       layout: group,
       entries: this.buffers.map((buffer, binding) => ({
         binding,
-        resource: { buffer, size: binding === 0 ? 224 : undefined },
+        resource: { buffer, size: binding === 0 ? 240 : undefined },
       })),
     })
     dev.queue.writeBuffer(this.buffers[0], 0, commands)

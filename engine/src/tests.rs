@@ -21,7 +21,7 @@ fn check(ops: &[(u32, usize, usize, usize, usize)]) {
                 rows,
                 cols,
                 row_index: 0,
-                coefficients: [0.9240918, 0.8711603, 0.3204503],
+                coefficients: [0.9240918, 0.8711603, 0.3204503, 0.97, 0.015625],
             },
             n,
         );
@@ -62,6 +62,19 @@ fn check(ops: &[(u32, usize, usize, usize, usize)]) {
             (dh - dl) / (2. * eps)
         );
         g.run(n, end, true);
+    }
+}
+#[test]
+fn bend_gradient_and_hvp() {
+    for op in [RATIONAL_BEND, DAMPED_BEND] {
+        check(&[
+            (INPUT, 0, 0, 1, 2),
+            (PARAM, 0, 0, 2, 1),
+            (MM, 0, 1, 1, 1),
+            (op, 2, 0, 1, 1),
+            (SQUARE, 3, 0, 1, 1),
+            (MEAN, 4, 0, 1, 1),
+        ]);
     }
 }
 #[test]
@@ -130,7 +143,7 @@ fn per_edge_contributions_sum_to_shared_adjoint() {
                 rows: 1,
                 cols: 1,
                 row_index: 0,
-                coefficients: [0.; 3],
+                coefficients: [0.; 5],
             },
             3,
         );
@@ -160,7 +173,7 @@ fn stored_weight_stalls_but_momentum_accumulates() {
             rows: 1,
             cols: 2,
             row_index: 0,
-            coefficients: [0.; 3],
+            coefficients: [0.; 5],
         },
         1,
     );
@@ -204,7 +217,7 @@ fn master_accumulates_sub_ulp_updates() {
             rows: 1,
             cols: 1,
             row_index: 0,
-            coefficients: [0.; 3],
+            coefficients: [0.; 5],
         },
         1,
     );

@@ -1,3 +1,4 @@
+import bend from './bend.wgsl?raw'
 import source from './curvature.wgsl?raw'
 import type { Config } from './config'
 import { data } from './data'
@@ -8,7 +9,7 @@ import type { Machine } from './engine'
 
 async function pipelines(ctx: GPUContext) {
   const { dev, group } = ctx
-  const module = dev.createShaderModule({ code: source })
+  const module = dev.createShaderModule({ code: source + '\n' + bend })
   const errors = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error')
   if (errors.length) throw Error(errors.map((m) => m.lineNum + ' ' + m.message).join(' '))
   const layout = dev.createPipelineLayout({ bindGroupLayouts: [group] })
@@ -77,7 +78,7 @@ export async function createProbe(ctx: GPUContext, cs: Config[], g: Graph, state
     layout: ctx.group,
     entries: buffers.map((buffer, binding) => ({
       binding,
-      resource: { buffer, size: binding === 0 ? 80 : undefined },
+      resource: { buffer, size: binding === 0 ? 96 : undefined },
     })),
   })
   dev.queue.writeBuffer(buffers[0], 0, commands)

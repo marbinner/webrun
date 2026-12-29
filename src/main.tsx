@@ -595,6 +595,7 @@ function App() {
               />
             ) : (
               <Dashboard
+                graph={g}
                 key={active}
                 run={run}
                 other={other}

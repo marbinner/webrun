@@ -1,18 +1,29 @@
 import { useMemo, useState } from 'react'
 import { ArrowRight } from 'lucide-react'
-import { studiedActivations, profiles, type Profile, profile, signalTrace } from '../activationProfiles'
+import {
+  studiedActivations,
+  profiles,
+  type Profile,
+  profile,
+  signalTrace,
+  spreadTrace,
+} from '../activationProfiles'
 import { type Config, registry } from '../config'
 import { mint, amber, Pick, Panel, Plot } from '../plots'
 
 const short: Record<Profile, string> = {
+  'Rational Bend': 'Rational',
+  'Damped Bend': 'Damped',
   'Moment Balance': 'Balance',
   'Centered Huber': 'Huber',
   'Centered Dip': 'Centered Dip',
   'Gaussian Dip': 'Gaussian Dip',
 }
 const input = { label: 'x', value: (i: number) => (i - 200) / 50, ticks: [0, 100, 200, 300, 400] }
-function trace(name: Profile, depth: number, signal: boolean, q: number) {
-  if (signal) return signalTrace(name, depth, q)
+function trace(name: Profile, depth: number, mode: string, q: number) {
+  if (mode === 'Spread')
+    return spreadTrace(name, depth, q).map(({ median, span }) => ({ value: median, slope: span }))
+  if (mode === 'Signal') return signalTrace(name, depth, q)
   const f = profile(name, depth)
   return Array.from({ length: 401 }, (_, i) => f(input.value(i)))
 }
@@ -20,25 +31,33 @@ function trace(name: Profile, depth: number, signal: boolean, q: number) {
 export function useProfilePanels(c: Config, sweep?: () => void) {
   const active = studiedActivations.find((p) => p === c.activation)
   const [depth, setDepth] = useState(c.depth)
+  const bend = active === 'Rational Bend' || active === 'Damped Bend'
   const [comparison, compare] = useState<Profile>(
-    c.activation === 'Centered Huber' ? 'Moment Balance' : 'Centered Huber',
+    bend || c.activation === 'Centered Huber' ? 'Moment Balance' : 'Centered Huber',
   )
-  const [mode, choose] = useState(c.activation === 'Moment Balance' ? 'Signal' : 'Shape')
-  const [initial, setInitial] = useState(2)
+  const [mode, choose] = useState(
+    active === 'Damped Bend'
+      ? 'Spread'
+      : active === 'Moment Balance' || active === 'Rational Bend'
+        ? 'Signal'
+        : 'Shape',
+  )
+  const [initial, setInitial] = useState(active === 'Damped Bend' ? 1 : 2)
   const [index, setIndex] = useState(250)
   const [layer, setLayer] = useState<number>()
   const [hover, onHover] = useState<number>()
-  const signal = mode === 'Signal'
+  const signal = mode !== 'Shape'
+  const spread = mode === 'Spread'
   const curves = useMemo(() => {
     if (!active || ['Custom', 'Linear', 'Deep linear'].includes(c.model)) return
-    const first = trace(active, depth, signal, initial)
-    const second = trace(comparison, depth, signal, initial)
+    const first = trace(active, depth, mode, initial)
+    const second = trace(comparison, depth, mode, initial)
     const pair = (key: 'value' | 'slope') => [
       { name: short[active], color: mint, ys: first.map((p) => p[key]) },
       { name: short[comparison], color: amber, dash: true, ys: second.map((p) => p[key]) },
     ]
     return { output: pair('value'), slope: pair('slope') }
-  }, [active, c.model, comparison, depth, signal, initial])
+  }, [active, c.model, comparison, depth, mode, initial])
   if (!curves || !active) return []
   const plot = {
     ...(signal
@@ -62,7 +81,7 @@ export function useProfilePanels(c: Config, sweep?: () => void) {
       content: (
         <Panel
           title={active}
-          info="Shape compares a single activation and its derivative. Signal models a plain network with zero biases and independent Gaussian weights of variance 1/fan-in. These controls affect the preview only."
+          info="Shape shows the function and derivative. Signal uses Gaussian averages. Spread simulates 512 plain networks of width 48 using the same random draws for both activations. Both models assume independent Gaussian weights of variance 1/fan-in and zero biases. These controls only change the preview."
           action={
             sweep && (
               <button className="link" onClick={sweep}>
@@ -73,7 +92,7 @@ export function useProfilePanels(c: Config, sweep?: () => void) {
         >
           <div className="activation-preview profile-preview">
             <div className="choice" role="group" aria-label="Preview mode">
-              {['Shape', 'Signal'].map((name) => (
+              {['Shape', 'Signal', 'Spread'].map((name) => (
                 <button
                   key={name}
                   className={name === mode ? 'chosen' : ''}
@@ -145,7 +164,9 @@ export function useProfilePanels(c: Config, sweep?: () => void) {
             )}
             <div>
               <span>
-                {signal ? 'Gaussian model' : 'Single activation'} · Run depth {c.depth}
+                {spread
+                  ? '512 samples · Width 48'
+                  : (signal ? 'Gaussian model' : 'Single activation') + ' · Run depth ' + c.depth}
               </span>
               {depth !== c.depth && (
                 <button
@@ -168,11 +189,13 @@ export function useProfilePanels(c: Config, sweep?: () => void) {
       content: (
         <Plot
           {...plot}
-          title={signal ? 'Mean square' : 'Activation output'}
+          title={spread ? 'Median mean square' : signal ? 'Mean square' : 'Activation output'}
           info={
-            signal
-              ? 'Expected squared output at each layer under Gaussian mixing. Moment Balance pulls it toward one for any symmetric input. Training below uses actual data and weights.'
-              : 'Activation value at input x. Hover or drag on either plot to inspect the same input.'
+            spread
+              ? 'At each layer take the mean of the squared activations in each of 512 simulated width-48 networks, then the median across networks. The starting value is the same in all networks.'
+              : signal
+                ? 'Expected squared output at each layer under Gaussian mixing. Moment Balance pulls it toward one for any symmetric input. Training below uses actual data and weights.'
+                : 'Activation value at input x. Hover or drag on either plot to inspect the same input.'
           }
           series={curves.output}
           fitY={signal}
@@ -184,11 +207,13 @@ export function useProfilePanels(c: Config, sweep?: () => void) {
       content: (
         <Plot
           {...plot}
-          title={signal ? 'Gradient gain' : 'Activation slope'}
+          title={spread ? 'Middle 80% span' : signal ? 'Gradient gain' : 'Activation slope'}
           info={
-            signal
-              ? 'Cumulative product of the expected squared slopes under the ideal Gaussian model. A value near one suggests stable mean squared gradients at initialization. This is separate from the measured gradient norm below.'
-              : 'The local derivative multiplies the incoming gradient. Centered Huber has constant slopes outside ±2.5. Moment Balance and the dips approach equal slopes in both tails.'
+            spread
+              ? '90th percentile minus 10th percentile of the mean square across the same simulated networks. A smaller span means less variation. Check the median as well, since signals can shrink together.'
+              : signal
+                ? 'Cumulative product of the expected squared slopes under the ideal Gaussian model. A value near one suggests stable mean squared gradients at initialization. This is separate from the measured gradient norm below.'
+                : 'The local derivative multiplies the incoming gradient. Centered Huber has constant slopes outside ±2.5. The other curves approach equal slopes in both tails.'
           }
           series={curves.slope}
           fitY={signal}

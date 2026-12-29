@@ -1,10 +1,89 @@
-# Three ways to control signal size
+# Controlling signal size through depth
 
 [Moment Balance](https://marbinner.github.io/webrun/#moment-balance),
 [Centered Huber](https://marbinner.github.io/webrun/#centered-huber) and
 [Centered Dip](https://marbinner.github.io/webrun/#centered-dip) all give
 zero mean and unit mean square for a standard normal input. What happens
 if the input distribution changes?
+
+## Rational Bend and Damped Bend
+
+[Try Rational Bend](https://marbinner.github.io/webrun/#rational-bend)
+for the general comparison or [Damped Bend](https://marbinner.github.io/webrun/#damped-bend)
+for the finite-width experiment. Moment Balance fixes the **expected**
+mean square at initialization. The spread across individual networks
+can still grow. Both bends relax the distribution-free identity and
+introduce a separately adjustable correction for large inputs.
+
+With $Z$ standard normal and $w(x)=1/(1+dx^2)$ set
+$t=\mathbb E[Z^2w(Z)]$ and $\mu=t/\mathbb E[w(Z)]$. Define
+
+$$
+E(x)=(x^2-\mu)w(x),\qquad O(x)=x(w(x)-t).
+$$
+
+Both have zero Gaussian mean. The odd term is orthogonal to the input by
+construction. Parity makes the even term orthogonal to both. The even term
+introduces a quadratic feature near zero. The odd term boosts small signals
+and damps the tails. Its derivative has zero Gaussian mean by integration
+by parts. The derivatives of the two terms are also orthogonal.
+
+| Curve | $d$ | Even strength $s$ | Odd strength $g$ |
+| --- | ---: | ---: | ---: |
+| Rational Bend | 1/64 | 1 | 0.75 |
+| Damped Bend | 1/16 | 0.75 | 1.5 |
+
+For hidden depth $L$ let $C=s/\sqrt{\mathbb E[E'(Z)^2]}$ and
+$B=g/\sqrt{L\mathbb E[O'(Z)^2]}$. Set $H=CE+BO$ and
+$V=\mathbb E[H(Z)^2]$. Use
+
+$$
+f(x)=\sqrt{1-\lambda^2V}\,x+\lambda H(x)
+    = ax + \frac{bx+c(x^2-\mu)}{1+dx^2}.
+$$
+
+Here $b=\lambda B$, $c=\lambda C$ and $a=\sqrt{1-\lambda^2V}-bt$.
+Orthogonality gives zero mean and unit output variance at standard normal
+input. Before the cap below, the even coefficient is proportional to
+$1/\sqrt L$ and the odd coefficient to $1/L$. An odd term can change the
+mean square at first order through its cross term with the input. Under
+symmetry the even feature acts on the mean square only at second order.
+These schedules give both effects the same order per layer.
+
+### A global lower bound on slope
+
+Write $y=C(1+d\mu)/\sqrt d$, $R=\sqrt{B^2+y^2}$ and
+$\phi=\arctan(y/B)$. Substituting $\theta=\arctan(\sqrt d\,x)$ gives
+
+$$
+H'(x)=R\cos^2(\theta)\cos(2\theta-\phi)-Bt.
+$$
+
+Differentiating the trigonometric factor gives
+$-2\cos(\theta)\sin(3\theta-\phi)$. Its minimum occurs at
+$\theta=(\phi-\pi)/3$. Thus the maximum drop is
+$M=Bt+R\cos^3((\pi-\phi)/3)$. Set
+
+$$
+\lambda=\min\left(L^{-1/2},\,0.84/\sqrt{V+M^2}\right).
+$$
+
+This guarantees $f'(x)\ge\sqrt{1-\lambda^2 V}-\lambda M\ge0.16$.
+To see the last step, rationalize the difference. Its numerator is at
+least $1-0.84^2$ and the denominator is at most $1+0.84$.
+The strengths and safety margin are design choices. This slope bound
+does not guarantee well-conditioned update matrices.
+
+### Reading Spread
+
+For one fixed input, new Gaussian weights of variance $1/n$ and no biases,
+each next preactivation conditional on the previous mean square $Q$ is
+distributed as $\sqrt Q Z$. **Spread** samples these conditional draws
+directly. The same 512 paths of 48 units per layer are reused for each
+curve. The plots show the median mean square and the width of the middle
+80% at each layer. The full training run uses the configured optimizer,
+data and model. The initialization assumptions do not generally hold after
+training or when reusing weights in an RNN.
 
 ## Moment Balance
 

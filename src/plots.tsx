@@ -378,14 +378,26 @@ function plotGeometry(
     min = Infinity
   const lines = series.map((s) => {
     const points: number[][] = []
+    const samples: number[][] = []
+    const singular: number[] = []
     s.ys.forEach((v, i) => {
-      if (v == null || !Number.isFinite(v) || (log && v <= 0)) return
+      if (v == null) return
+      // Infinity represents a singular matrix. NaN records an undefined
+      // diagnostic (e.g. the zero matrix). Neither belongs on a finite axis.
+      if (!Number.isFinite(v)) {
+        samples.push([i, v])
+        if (v === Infinity) singular.push(i)
+        return
+      }
+      if (log && v <= 0) return
       const y = transform(v)
       max = Math.max(max, y)
       min = Math.min(min, y)
-      points.push([i, y])
+      const point = [i, y]
+      points.push(point)
+      samples.push(point)
     })
-    return { ...s, points }
+    return { ...s, points, samples, singular }
   })
   const empty = max === -Infinity
   if (empty) {
@@ -399,7 +411,7 @@ function plotGeometry(
     min -= margin
   }
   const yr = ticks(min, max, h > 260 ? 7 : h > 135 ? 5 : 3)
-  const left = 41,
+  const left = Math.max(41, ...yr.values.map((v) => 11 + 6 * fmt(log ? 10 ** v : v, 3).length)),
     right = w - 12,
     top = 10,
     bottom = h - 23
@@ -410,7 +422,13 @@ function plotGeometry(
   )
   const round = (v: number) => v.toFixed(2)
   const paths = lines.map((line) => {
-    const d = line.points.map(([i, v], k) => `${k ? 'L' : 'M'}${round(x(i))} ${round(y(v))}`).join('')
+    const d = line.samples
+      .map(([i, v], k) =>
+        Number.isFinite(v)
+          ? `${k && Number.isFinite(line.samples[k - 1][1]) ? 'L' : 'M'}${round(x(i))} ${round(y(v))}`
+          : '',
+      )
+      .join('')
     return { ...line, d }
   })
   return { empty, yr, left, right, top, bottom, x, y, xTicks, paths }
@@ -430,6 +448,7 @@ export function Plot({
   xAxis,
   initialLog = false,
   fitY = false,
+  emptyLabel,
 }: {
   title: string
   info: string
@@ -444,6 +463,7 @@ export function Plot({
   xAxis?: { label: string; value: (i: number) => number; ticks: number[] }
   initialLog?: boolean
   fitY?: boolean
+  emptyLabel?: string
 }) {
   const { ref, w, h } = useSize()
   const [scale, set] = useState(initialLog ? 'Log' : 'Linear')
@@ -456,7 +476,7 @@ export function Plot({
     [series, log, steps, w, h, closed, fitY],
   )
   const lines = paths.map((line) => {
-    const at = latestPoint(line.points, focus)
+    const at = latestPoint(line.samples, focus)
     return { ...line, at, latest: line.ys[at] }
   })
   const id = useId()
@@ -493,11 +513,13 @@ export function Plot({
           <Legend key={i} color={s.color}>
             {s.name}
             <strong>
-              {s.latest == null
-                ? '—'
-                : Math.abs(s.latest) < 0.001 || Math.abs(s.latest) >= 10000
-                  ? fmt(s.latest, 4)
-                  : Number(s.latest).toFixed(4)}
+              {s.latest === Infinity
+                ? '∞'
+                : s.latest == null || !Number.isFinite(s.latest)
+                  ? '—'
+                  : Math.abs(s.latest) < 0.001 || Math.abs(s.latest) >= 10000
+                    ? fmt(s.latest, 4)
+                    : Number(s.latest).toFixed(4)}
             </strong>
             {s.latest !== undefined && s.at !== focus && <small>at {s.at}</small>}
           </Legend>
@@ -542,11 +564,20 @@ export function Plot({
                 </text>
               </g>
             ))}
-            {lines.map(({ points, color, dash, d }, j) => {
+            {lines.map(({ singular, color }, j) => (
+              <g key={j} fill={color}>
+                {singular.map((i) => (
+                  <path key={i} d={`M${x(i)} ${top}l-3 5h6Z`}>
+                    <title>Step {i} · Singular matrix</title>
+                  </path>
+                ))}
+              </g>
+            ))}
+            {lines.map(({ points, samples, color, dash, d }, j) => {
               if (!points.length) return null
               return (
                 <g key={j}>
-                  {!j && !xAxis && (
+                  {!j && !xAxis && samples.length === points.length && (
                     <path d={d + `V${bottom}H${x(points[0][0])}Z`} fill={`url(#${id})`} />
                   )}
                   <path
@@ -558,7 +589,7 @@ export function Plot({
                     strokeLinecap="round"
                     fill="none"
                   />
-                  {points.length < 35 &&
+                  {(points.length < 35 || samples.length !== points.length) &&
                     points.map(([i, v]) => <circle key={i} cx={x(i)} cy={y(v)} r="2.4" fill={color} />)}
                 </g>
               )
@@ -575,7 +606,8 @@ export function Plot({
             )}
             {lines.map(
               ({ at, latest, color }, i) =>
-                latest !== undefined && (
+                latest !== undefined &&
+                Number.isFinite(latest) && (
                   <circle
                     key={i}
                     cx={x(at)}
@@ -594,7 +626,16 @@ export function Plot({
             Step {hover}
           </span>
         )}
-        {empty && <span className="loading">No samples</span>}
+        {empty && (
+          <span className="loading">
+            {emptyLabel ??
+              (lines.some((s) => s.singular.length)
+                ? 'Rank deficient · κ = ∞'
+                : lines.some((s) => s.samples.length)
+                  ? 'Undefined'
+                  : 'No samples')}
+          </span>
+        )}
       </div>
     </Panel>
   )

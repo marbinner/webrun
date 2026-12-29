@@ -37,7 +37,7 @@ try {
   const done = () => p.locator('.runbar .status', { hasText: 'Completed' }).waitFor()
   await done()
   await p.locator('.field canvas').waitFor()
-  assert.equal(await p.locator('.dashboard .board-tile').count(), 10)
+  assert.equal(await p.locator('.dashboard .board-tile').count(), 13)
   const density = p.getByRole('button', { name: 'Compact panels' })
   const checkGrid = (expected) =>
     p.waitForFunction((count) => {
@@ -66,7 +66,7 @@ try {
   await p.setViewportSize({ width: 1280, height: 720 })
   await checkGrid(9)
   await p.setViewportSize({ width: 1920, height: 1080 })
-  await checkGrid(10)
+  await checkGrid(13)
   await p.setViewportSize({ width: 1366, height: 840 })
   await click('Run setup')
   await p.locator('.setup-body .katex').first().waitFor()
@@ -546,7 +546,13 @@ try {
           configs.push({ ...tiny, seed, loss, activation, width: 19, batch: 17, depth: 3, lr: 0.004 })
     for (const width of [8, 35])
       configs.push({ ...tiny, activation: 'Band 0.75', width, depth: 3, lr: 0.004 })
-    for (const activation of ['Centered Huber', 'Centered Dip', 'Moment Balance'])
+    for (const activation of [
+      'Rational Bend',
+      'Damped Bend',
+      'Moment Balance',
+      'Centered Huber',
+      'Centered Dip',
+    ])
       for (const width of [8, 35])
         configs.push({ ...tiny, activation, init: 'Normal', width, depth: 5, lr: 0.001 })
     // Both dip variants, tiled and scalar. Use fan-in normal weights and

@@ -6,7 +6,7 @@ struct Command {
   inputs: u32, outputs: u32, x: u32, y: u32,
   param: u32, layer: u32, depth: u32, activation: u32,
   iter: u32, blocks: u32, iters: u32, loss: u32,
-  coefA: f32, coefB: f32, coefC: f32,
+  coefA: f32, coefB: f32, coefC: f32, mu: f32, coefD: f32,
 }
 @group(0) @binding(0) var<uniform> c: Command;
 @group(0) @binding(1) var<storage, read_write> state: array<f32>;
@@ -79,6 +79,11 @@ fn activation(z:vec2f, index:u32) -> vec2f {
     let second=m+x*dm-(x*m*m+v*dm+oddSlope*dh)/h;
     adj[index]=vec2f(slope,z.y*second);
     return vec2f(x*h+v,z.y*slope);
+  }
+  if c.activation==10u {
+    let result=bend(z.x);
+    adj[index]=vec2f(result.y,z.y*result.z);
+    return vec2f(result.x,z.y*result.y);
   }
   return z;
 }

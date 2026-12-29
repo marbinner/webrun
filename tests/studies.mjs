@@ -17,6 +17,8 @@ export async function checkStudies(server, make, experiments) {
     ['CNN', 'Cross-entropy', 'MNIST'],
     ['RNN', 'Cross-entropy', 'MNIST', 'Band 0.75'],
     ['RNN', 'Cross-entropy', 'MNIST', 'Moment Balance'],
+    ['RNN', 'Cross-entropy', 'MNIST', 'Rational Bend'],
+    ['MLP', 'Cross-entropy', 'MNIST', 'Damped Bend'],
     ['MLP', 'Cross-entropy', 'MNIST', 'Centered Huber'],
     ['MLP', 'Cross-entropy', 'MNIST', 'Centered Dip'],
     ['Transformer', 'MSE', 'Fashion-MNIST'],

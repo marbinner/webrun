@@ -55,6 +55,8 @@ function expression(g: Graph, p: Tensor) {
     [Op.FIXED_DIP]: tex`\phi_{\mathrm{fixed}}(${a})`,
     [Op.CENTERED_DIP]: tex`\phi_{\mathrm{center}}(${a})`,
     [Op.CENTERED_HUBER]: tex`H_L(${a})`,
+    [Op.RATIONAL_BEND]: tex`R_L(${a})`,
+    [Op.DAMPED_BEND]: tex`D_L(${a})`,
     [Op.MOMENT_BALANCE]: tex`M_L(${a})`,
     [Op.BAND]: tex`B_{0.75}(${a})`,
     [Op.ROW]: tex`\operatorname{row}_{${(p.rowIndex ?? 0) + 1}}(${a})`,
@@ -115,6 +117,8 @@ function Model({ c, g }: { c: Config; g: Graph }) {
     'Fixed Dip': tex`\phi_{\mathrm{fixed}}`,
     'Centered Dip': tex`\phi_{\mathrm{center}}`,
     'Centered Huber': tex`H_L`,
+    'Rational Bend': tex`R_L`,
+    'Damped Bend': tex`D_L`,
     'Moment Balance': tex`M_L`,
     Identity: '',
     Tanh: tex`\tanh`,
@@ -207,6 +211,30 @@ function Model({ c, g }: { c: Config; g: Graph }) {
           <Eq>{tex`H'_L(x)=a+b q,\quad \alpha=\min(0.1,0.5/L)`}</Eq>
         </>
       )}
+      {[Op.RATIONAL_BEND, Op.DAMPED_BEND].map((op) => {
+        const bend = g.nodes.find((p) => p.op === op)?.coefficients
+        if (!bend) return null
+        const symbol = symbols[ops[op]]
+        return (
+          <div key={op}>
+            <p>
+              {ops[op]} ·{' '}
+              {op === Op.DAMPED_BEND
+                ? 'Stronger damping reduces the spread across random initializations.'
+                : 'A centered quadratic and an odd correction share one denominator.'}{' '}
+              The slope stays above 0.16.
+            </p>
+            <Eq>{tex`w=(1+dx^2)^{-1},\quad u=(bx+c(x^2-\mu))w`}</Eq>
+            <Eq>{tex`${symbol}(x)=ax+u,\quad ${symbol}'(x)=a+(b+2x(c-du))w`}</Eq>
+            <Eq>{tex`a=${bend.a.toFixed(7)},\quad b=${bend.b.toFixed(7)},\quad c=${bend.c.toFixed(7)}`}</Eq>
+            <Eq>{tex`d=${bend.d},\quad \mu\approx ${bend.mu?.toFixed(7)}`}</Eq>
+            <p>
+              With standard normal inputs the output has mean zero and variance one. Coefficients depend
+              on hidden depth and stay fixed during training.
+            </p>
+          </div>
+        )
+      })}
       {balance && (
         <>
           <p>

@@ -227,7 +227,15 @@ nav button.active:after {
 .two:has(option[value='Gaussian Dip']:checked) {
   grid-template-columns: minmax(0, 1fr) minmax(118px, 1fr);
 }
-.two:has(option:is([value='Centered Huber'], [value='Centered Dip'], [value='Moment Balance']):checked) {
+.two:has(
+  option:is(
+      [value='Centered Huber'],
+      [value='Centered Dip'],
+      [value='Moment Balance'],
+      [value='Rational Bend'],
+      [value='Damped Bend']
+    ):checked
+) {
   grid-template-columns: minmax(0, 1fr) minmax(141px, 1fr);
 }
 .formgrid {

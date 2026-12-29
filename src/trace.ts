@@ -24,13 +24,13 @@ self.onmessage = async ({ data }: MessageEvent<TraceRequest>) => {
     } else cached.engine.load(segments[0].state)
     const { engine, programs } = cached
     const rows = []
-    for (const [index, { state, steps }] of segments.entries()) {
+    for (const [index, { state, steps, after }] of segments.entries()) {
       if (index) engine.load(state)
       let cursor = state.t
       for (const t of steps) {
         engine.advance(cursor, t)
         engine.grad(t)
-        const evaluate = measurement(engine, t)
+        const evaluate = measurement(engine, t, after)
         const values = programs.map((program, i) => {
           try {
             return typeof program === 'string' ? program : evaluate(program)

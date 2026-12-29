@@ -13,7 +13,7 @@ files, including the fonts, worker and WebAssembly module.
 
 Choose a **Preset** in the Experiment pane or click its name in the
 [preset library](docs/presets.png) to **start training immediately**.
-The library includes 12 standard setups and 51 guided experiments. Each selection
+The library includes 12 standard setups and 53 guided experiments. Each selection
 starts one run. You can reopen earlier runs in History.
 
 - Open the book beside the picker or **Presets** in the top bar to search
@@ -77,6 +77,29 @@ uses width 48, fan-in normal weights, zero biases, AdamW with zero decay,
 learning rate 0.001 and 200 batches of 64 (25 epochs). This is a Webrun
 experiment using its own Spirals split. All 12 trials use WASM to keep
 arithmetic consistent across depths. Both variants also support WebGPU.
+
+### Try Rational Bend and Damped Bend
+
+[Train Rational Bend](https://marbinner.github.io/webrun/#rational-bend)
+on a 12-layer MLP or [try Damped Bend](https://marbinner.github.io/webrun/#damped-bend)
+at 32 layers. Both functions combine a centered quadratic with a correction
+that reduces the slope in the tails. Damped Bend applies stronger damping.
+
+![Spread of signals across random networks, training metrics and update diagnostics for Damped Bend](docs/damped-bend.png)
+
+- **Shape** shows the activation and its local derivative.
+- **Signal** estimates mean square and gradient gain through Gaussian layers.
+- **Spread** uses the same random draws for 512 simulated width-48 networks
+  per curve. Compare the median mean square and the gap between the 90th and
+  10th percentiles. Look at both plots together. Signals that shrink to zero
+  can also have a small spread.
+
+These are initialization previews. The training panels below use the selected
+run. **Preview sweep** compares the two bends with Moment Balance, Centered
+Huber, Centered Dip and Gaussian Dip at 12 and 32 layers with seeds 7 and 11.
+All 24 runs use the Gaussian Dip preset's training settings. Both bends
+also work in RNNs and custom graphs as `rational_bend(h)` and
+`damped_bend(h)`. See [the derivation](docs/activations.md#rational-bend-and-damped-bend).
 
 ### Compare Moment Balance, Centered Huber and Centered Dip
 
@@ -249,6 +272,35 @@ their combined size fits 64 MB. Larger sweeps save measurements and offer
 replay for inspection. Restore the sweep to continue unfinished trials.
 Export measurements before clearing browser storage.
 
+## Inspect weight updates
+
+In Playground, choose a matrix such as **W2** or **R1** on any of the three
+update panels. The selection applies to all three. At step t the panels
+measure the stored change ΔW from t−1 to t and the raw gradient ∇W evaluated
+at t−1. Step zero has no preceding update. **Compare** overlays the stored
+update diagnostics for the same matrix name in both runs.
+
+- **Condition number** plots σmax / σmin on a log scale. Near 1 means
+  similar scaling in all directions. A triangle at the top marks ∞ for a
+  nonzero rank-deficient matrix. This measures each matrix, independently
+  of the conditioning of the loss Hessian.
+- **Stable rank** measures how many directions carry substantial energy,
+  using the squared Frobenius norm divided by σmax². Switch to **Numerical
+  rank** to count singular values above σmax times the larger matrix
+  dimension times FP64 epsilon. The same cutoff detects rank deficiency.
+  The zero matrix has numerical rank zero and both ratios are undefined.
+- **Descent alignment** is the cosine between ΔW and −∇W. Use the controls
+  to switch to **Relative step** (‖ΔW‖ / ‖W‖ before the update), **Update
+  norm** or **Update density** (fraction of entries changed in storage).
+
+An independent worker samples completed or stopped runs, including their first
+and last updates. Sampling is sparser for large matrices. Consecutive saved
+states give exact changes. Gradients and missing steps are replayed in WASM,
+so GPU results may differ. The spectrum uses a bounded FP64 Jacobi SVD.
+The short side must be at most 256 and its square times the longer side at
+most 20 million. Small singular values can be dominated by rounding in
+low-precision inputs.
+
 ## Custom observables
 
 Formulas use a bounded expression parser. Tensor IDs match Graph. Entries and
@@ -261,6 +313,11 @@ training completes or stops. Choose the sampling interval in Metrics.
 | `cosine(grad(W1), momentum(W1))` | Gradient alignment with stored momentum |
 | `distribution(grad(T6))` | 10th, 50th and 90th percentiles, or medians for comparison |
 | `norm(samplegrad(W1, 0))` | First example's gradient before batch averaging |
+| `condition_number(grad(W1))` | Raw gradient condition number |
+| `condition_number(stored_update(W1))` | Condition number of the next stored update |
+| `stable_rank(update(W1))` | Stable rank of the proposed update |
+| `numerical_rank(stored_update(W1))` | Numerical rank after storage rounding |
+| `-cosine(grad(W1), stored_update(W1))` | Alignment of the next update with steepest descent |
 | `max(singular_values(W1))` | Largest singular value for a small matrix |
 | `fraction(abs(update(W1)) < ulp(W1))` | Fraction of proposals below one unit of storage precision |
 | `at(stored_update(W1), 0)` | First coordinate's change after rounding |
@@ -380,7 +437,8 @@ estimates memory before dispatch.
   CPU sweeps use up to four workers. GPU sweeps batch up to 32 compatible
   dense models with FP32 or any BF16 weight profile, standard losses, SGD
   or AdamW and tanh, ReLU, sigmoid, Gaussian Dip, Fixed Dip, Band 0.75,
-  Centered Huber, Centered Dip, Moment Balance or identity activations. Eligible probes
+  Centered Huber, Centered Dip, Moment Balance, Rational Bend, Damped Bend or
+  identity activations. Eligible probes
   use the GPU. Timing monitors, GELU, validation, image and FP64 probes
   and probes exceeding the GPU workspace budget use WASM. Select a device in Advanced settings
   to test a backend explicitly.

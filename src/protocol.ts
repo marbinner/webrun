@@ -64,7 +64,7 @@ export type InspectionEvent =
 
 export type TraceRequest = {
   c: Config
-  segments: { state: State; steps: number[] }[]
+  segments: { state: State; steps: number[]; after?: State }[]
   formulas: string[]
 }
 export type TraceEvent =

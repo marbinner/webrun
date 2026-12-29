@@ -1,5 +1,5 @@
 import { Op, BufferKind } from './abi'
-import type { Floats, Machine } from './engine'
+import type { Floats, Machine, State } from './engine'
 import type { Tensor, Graph } from './graph'
 import { batchIDs } from './data'
 import { master, storedAs } from './config'
@@ -27,6 +27,9 @@ const unary = [
   'std',
   'fraction',
   'singular_values',
+  'condition_number',
+  'stable_rank',
+  'numerical_rank',
 ]
 const binary = ['cosine', 'at', 'samplegrad', 'quantile']
 function requireThat(test: boolean, reason: string): asserts test {
@@ -152,9 +155,15 @@ export function spectrum(a: Floats, cols: number) {
     Number.isInteger(rows) && n <= 256 && n * n * width <= 2e7,
     'For a spectrum choose a smaller matrix (short side ≤256).',
   )
+  // Rescale to avoid underflow/overflow in the Jacobi dot products.
+  let scale = 0
+  for (const x of a) scale = Math.max(scale, Math.abs(x))
+  if (!Number.isFinite(scale)) return new Float64Array(n).fill(NaN)
+  if (scale === 0) return new Float64Array(n)
   const y = new Float64Array(a.length)
   if (rows <= cols) y.set(a)
   else for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) y[j * width + i] = a[i * cols + j]
+  for (let i = 0; i < y.length; i++) y[i] /= scale
   for (let iter = 0; iter < 32; iter++) {
     let changed = false
     for (let i = 0; i < n; i++)
@@ -186,11 +195,34 @@ export function spectrum(a: Floats, cols: number) {
     if (!changed) break
   }
   const values = new Float64Array(n)
-  for (let i = 0; i < n; i++) values[i] = reduce(y.subarray(i * width, (i + 1) * width), 'norm')
+  for (let i = 0; i < n; i++) values[i] = scale * reduce(y.subarray(i * width, (i + 1) * width), 'norm')
   return values.sort().reverse()
 }
 
-export function measurement(m: Machine, t: number) {
+// All three matrix summaries share the SVD already cached for singular_values.
+// Numerical rank uses the precision of the decomposition (Float64). A nonzero
+// rank-deficient matrix has infinite condition number. The zero matrix has no
+// condition number or stable rank.
+export function spectralMetric(kind: string, values: Floats, longSide: number) {
+  const max = values[0]
+  if (!Number.isFinite(max)) return NaN
+  const tolerance = Number.EPSILON * longSide * max
+  if (kind === 'numerical_rank') {
+    let rank = 0
+    for (const s of values) if (s > tolerance) rank++
+    return rank
+  }
+  if (!max) return NaN
+  if (kind === 'condition_number') {
+    const min = values[values.length - 1]
+    return min <= tolerance ? Infinity : max / min
+  }
+  let sum = 0
+  for (const s of values) sum += (s / max) ** 2
+  return sum
+}
+
+export function measurement(m: Machine, t: number, after?: State) {
   const { c, graph: g } = m
   const cache = new Map<string, Floats>()
   let proposed: Floats | undefined, stored: Floats | undefined
@@ -213,6 +245,11 @@ export function measurement(m: Machine, t: number) {
         m.w.run(1, g.nodes.length - 1, 1)
         out = m.view(p, BufferKind.Gradient).slice()
         m.grad(t)
+      } else if (kind === 'stored_update' && after?.t === t + 1) {
+        // Consecutive checkpoints give the actual change, including GPU
+        // arithmetic, stochastic rounding and master-weight storage.
+        const current = m.view(p)
+        out = Float64Array.from(current, (v, i) => after.buf[p.offset + i] - v)
       } else if (kind === 'update' || kind === 'stored_update') {
         if (!proposed || !stored) {
           const current = m.state(t)
@@ -220,7 +257,7 @@ export function measurement(m: Machine, t: number) {
           m.update(t)
           const ptr = m.w.capture(0)
           proposed = new m.Array(m.w.memory.buffer, ptr, g.count).slice()
-          stored = new m.Array(g.count)
+          stored = new Float64Array(g.count)
           for (const param of g.params) {
             const values = m.view(param)
             for (let j = 0; j < values.length; j++) {
@@ -301,12 +338,14 @@ export function measurement(m: Machine, t: number) {
         return read(p, key, args.length === 2 ? scalar(visit(args[1])) : 0)
       }
       const a = visit(args[0])
-      if (key === 'singular_values') {
+      if (['singular_values', 'condition_number', 'stable_rank', 'numerical_rank'].includes(key)) {
         const src = p ?? nodes.get(args[0].args[0]?.key)
-        requireThat(!!src, 'Use a tensor or gradient for singular_values.')
+        requireThat(!!src, 'Use a tensor, gradient or update for ' + key + '.')
         const id = 'svd' + JSON.stringify(args[0])
         if (!cache.has(id)) cache.set(id, spectrum(vector(a), src.cols))
-        return cache.get(id)!
+        const values = cache.get(id)!
+        if (key === 'singular_values') return values
+        return spectralMetric(key, values, vector(a).length / values.length)
       }
       if (key === 'abs' || key === 'neg' || key === 'ulp')
         return combine(a, 0, (x) =>
@@ -352,6 +391,7 @@ export function measurement(m: Machine, t: number) {
       )
     }
     const result = scalar(visit(tree))
+    if (['condition_number', 'stable_rank'].includes(tree.key)) return result
     return Number.isFinite(result) ? result : undefined
   }
 }

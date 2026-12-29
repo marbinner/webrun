@@ -33,6 +33,26 @@ export async function checkWorkspace(browser, url) {
   try {
     await page.goto(url)
     await done()
+    const condition = page.locator('[data-panel="condition"] .readings strong')
+    const matrix = page.getByLabel('Condition number matrix')
+    await page.locator('[data-panel="condition"] .plot path[stroke-width]').first().waitFor()
+    assert.equal(await matrix.inputValue(), 'W2')
+    assert.equal(await condition.count(), 2)
+    assert.ok((await condition.allTextContents()).every((v) => Number(v) >= 1 || v === '∞'))
+    await matrix.selectOption('W1')
+    assert.equal(await page.getByLabel('Stable rank matrix').inputValue(), 'W1')
+    await page.getByTitle('Rank metric', { exact: true }).click()
+    await click('Numerical rank')
+    await page.getByTitle('Update metric', { exact: true }).click()
+    await click('Update density')
+    await page.waitForFunction(
+      () => document.querySelector('[data-panel="rank"] strong')?.textContent === '2.0000',
+    )
+    const density = Number(
+      await page.locator('[data-panel="step-quality"] .readings strong').innerText(),
+    )
+    assert.ok(density > 0 && density <= 1)
+    await page.locator('[data-panel="objective"]').scrollIntoViewIfNeeded()
     const key = (k) => page.keyboard.press(k)
     const cursor = async () => Number(await page.locator('.step-label b').innerText())
     for (const [k, expected] of [
@@ -339,20 +359,37 @@ export async function checkWorkspace(browser, url) {
       assert.equal(await page.locator('.sweep-results tbody tr').count(), 8)
       assert.equal(await page.locator('.heatmap button').count(), 4)
     }
-    for (const activation of ['Moment Balance', 'Centered Huber', 'Centered Dip']) {
+    for (const activation of [
+      'Rational Bend',
+      'Damped Bend',
+      'Moment Balance',
+      'Centered Huber',
+      'Centered Dip',
+    ]) {
       await page.goto(url + '#' + activation.toLowerCase().replaceAll(' ', '-'))
       await page.reload()
       await done()
       assert.equal(await preset.inputValue(), activation + ' · Spirals')
       const values = page.locator('[data-panel="profile-output"] .readings strong')
+      const deep = activation === 'Damped Bend'
+      if (activation.endsWith('Bend')) {
+        await click('Spread')
+        const span = page.locator('[data-panel="profile-slope"] .readings strong')
+        const widths = (await span.allTextContents()).map(Number)
+        assert.equal(widths.length, 2)
+        if (deep) assert.ok(widths[0] > 0 && widths[0] < widths[1])
+      }
       await click('Signal')
       if (activation === 'Moment Balance') assert.equal((await values.allTextContents())[0], '1.8825')
       await page.getByLabel('Comparison activation').selectOption('Gaussian Dip')
       await page.getByLabel('Initial mean square').press('Home')
       await click('Shape')
       await page.getByLabel('Preview input').press('End')
-      await slider.press('End')
-      assert.equal(await page.getByLabel('Hidden layers', { exact: true }).inputValue(), '12')
+      await slider.press(deep ? 'Home' : 'End')
+      assert.equal(
+        await page.getByLabel('Hidden layers', { exact: true }).inputValue(),
+        deep ? '32' : '12',
+      )
       await click('Reset preview')
       await click('Run setup')
       await page.locator('.setup-body summary').first().click()
@@ -360,7 +397,10 @@ export async function checkWorkspace(browser, url) {
       assert.equal(await page.locator('.katex-error').count(), 0)
       await click('Close')
       await click('Preview sweep')
-      assert.equal(await page.locator('.sweep-results tbody tr').count(), 16)
+      assert.equal(
+        await page.locator('.sweep-results tbody tr').count(),
+        activation.endsWith('Bend') ? 24 : 16,
+      )
     }
     assert.deepEqual(errors, [])
     console.log('Panel sizes, saved preferences, preset runs, sweep preview and mobile settings passed')

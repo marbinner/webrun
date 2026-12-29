@@ -15,13 +15,26 @@ export function expandMetric(expr: string) {
   return inner ? [0.5, 0.1, 0.9].map((q) => 'quantile(' + inner + ', ' + q + ')') : [expr]
 }
 export type Trace = { data: Result[]; percent: number; error?: string }
-const memo = new WeakMap<Run, { key: string; trace: Trace }>()
-export function useTrace(r: Run | undefined, metrics: Metric[], stride: number, enabled: boolean) {
+type CachedTrace = { key: string; trace: Trace }
+const pinnedMemo = new WeakMap<Run, CachedTrace>()
+const updateMemo = new WeakMap<Run, CachedTrace>()
+export function useTrace(
+  r: Run | undefined,
+  metrics: Metric[],
+  stride: number,
+  enabled: boolean,
+  updates = false,
+) {
   const [result, set] = useState<Trace>()
   const last = r?.rows.at(-1)?.t ?? 0
   useEffect(() => {
     set(undefined)
     if (!r || !enabled || !metrics.length || !r.states.length || (!r.done && !r.cancelled)) return
+    // Dashboard update traces show the transition ending at the plotted
+    // step. Never manufacture an extra update after training has finished.
+    const end = updates ? last - 1 : last
+    if (end < 0) return
+    const memo = updates ? updateMemo : pinnedMemo
     const dimensions = metrics.map((p) => expandMetric(p.expr))
     const formulas = dimensions.flat()
     const key = JSON.stringify([last, stride, dimensions])
@@ -36,11 +49,11 @@ export function useTrace(r: Run | undefined, metrics: Metric[], stride: number, 
     }
     const groups: { from: number; steps: number[]; c: Config }[] = []
     let from = 0
-    for (let t = 0; ; t = Math.min(last, t + stride)) {
+    for (let t = 0; ; t = Math.min(end, t + stride)) {
       while (from + 1 < r.states.length && r.states[from + 1].t <= t) from++
       if (groups.at(-1)?.from !== from) groups.push({ from, steps: [], c: configAt(r, t) })
       groups.at(-1)!.steps.push(t)
-      if (t === last) break
+      if (t === end) break
     }
     const states = r.states
     const w = traceWorker()
@@ -55,9 +68,12 @@ export function useTrace(r: Run | undefined, metrics: Metric[], stride: number, 
       while (next < groups.length && segments.length < 32) {
         const group = groups[next]
         const state = states[group.from]
-        bytes += state.buf.byteLength
+        const following = states[group.from + 1]
+        const after =
+          updates && following?.t === state.t + 1 ? { t: following.t, buf: following.buf } : undefined
+        bytes += state.buf.byteLength + (after?.buf.byteLength ?? 0)
         if (group.c !== c || (segments.length && bytes > 2e6)) break
-        segments.push({ state: { t: state.t, buf: state.buf }, steps: group.steps })
+        segments.push({ state: { t: state.t, buf: state.buf }, steps: group.steps, after })
         next++
       }
       w.postMessage({ c, formulas, segments })
@@ -79,7 +95,7 @@ export function useTrace(r: Run | undefined, metrics: Metric[], stride: number, 
             if (!target) continue
             const value = values[j++]
             if (typeof value === 'string') s.error = value
-            else target[t] = value
+            else target[updates ? t + 1 : t] = updates && value == null ? NaN : value
           }
         }
       }
@@ -98,6 +114,6 @@ export function useTrace(r: Run | undefined, metrics: Metric[], stride: number, 
     }
     advance()
     return () => w.terminate()
-  }, [r, metrics, enabled, stride, last, r?.done, r?.cancelled])
+  }, [r, metrics, enabled, stride, last, r?.done, r?.cancelled, updates])
   return result
 }

@@ -15,6 +15,8 @@ const gpuActivations = new Map([
   ['Centered Dip', 6],
   ['Centered Huber', 8],
   ['Moment Balance', 9],
+  ['Rational Bend', 10],
+  ['Damped Bend', 10],
 ])
 const gpuStorage = new Map([
   ['FP32', 0],
@@ -45,10 +47,12 @@ export function denseLayout(c: Config, g: Graph, lanes: number, batch: number) {
   const activation = gpuActivations.get(c.model === 'MLP' ? c.activation : 'Identity')
   const storage = gpuStorage.get(c.precision)
   if (activation === undefined || storage === undefined) throw Error('Unsupported WebGPU configuration')
-  // Both shader commands store these three FP32 coefficients at word 16.
+  // Both shader commands store these five FP32 coefficients at word 16.
   const coeffs = g.nodes.find((p) => p.coefficients)?.coefficients
   const coefficientWords = new Uint32Array(
-    new Float32Array(coeffs ? [coeffs.a, coeffs.b, coeffs.c] : [0, 0, 0]).buffer,
+    new Float32Array(
+      coeffs ? [coeffs.a, coeffs.b, coeffs.c, coeffs.mu ?? 0, coeffs.d ?? 0] : [0, 0, 0, 0, 0],
+    ).buffer,
   )
   const features = featureCount(c, g)
   const blocks = checkpointBlocks(master(c.precision)).length

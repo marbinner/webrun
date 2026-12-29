@@ -1,5 +1,5 @@
 import { base, checked, withDataset, type Axes, type Config } from './config'
-import { profiles, studiedActivations } from './activationProfiles'
+import { profiles, studiedActivations, centeredProfiles } from './activationProfiles'
 import type { Score } from './sweep'
 
 export type Experiment = {
@@ -342,22 +342,37 @@ export const dipExperiment: Experiment = {
   tensor: 'Gaussian Dip',
 }
 
-export const profileExperiments: Experiment[] = studiedActivations.map((activation) => ({
-  title: activation + ' · Spirals',
-  topic: 'Signal flow',
-  question:
-    activation === 'Moment Balance'
-      ? 'Can the activation pull the mean square back toward one?'
-      : activation === 'Centered Huber'
-        ? 'What changes when a quadratic center meets straight tails?'
-        : 'What if the Gaussian dip has zero mean at initialization?',
-  watch:
-    'Compare the curve with another activation in Shape. In Signal, vary the starting mean square to see how it changes through idealized layers. The sweep trains all four activations at two depths with matched seeds.',
-  config: setup({ ...dipExperiment.config, activation, depth: 12 }),
-  axes: { activation: [...profiles], depth: [12, 32], seed },
-  score: 'Validation loss',
-  tensor: activation,
-}))
+const questions = {
+  'Rational Bend': 'Can a centered curve reduce sensitivity to the starting signal size?',
+  'Damped Bend': 'How much do individual networks differ at initialization?',
+  'Moment Balance': 'Can the activation pull the mean square back toward one?',
+  'Centered Huber': 'What changes when a quadratic center meets straight tails?',
+  'Centered Dip': 'What if the Gaussian dip has zero mean at initialization?',
+}
+
+export const profileExperiments: Experiment[] = studiedActivations.map((activation) => {
+  const bend = activation === 'Rational Bend' || activation === 'Damped Bend'
+  return {
+    title: activation + ' · Spirals',
+    topic: 'Signal flow',
+    question: questions[activation],
+    watch: bend
+      ? 'Compare the average in Signal with the median and the middle 80% of random networks in Spread. Try initial mean squares of 1 and 2. The sweep trains all six curves at two depths with matched seeds.'
+      : 'Compare the curve with another activation in Shape. In Signal, vary the starting mean square to see how it changes through idealized layers. The sweep trains Moment Balance, Centered Huber and both Gaussian variants with matched seeds.',
+    config: setup({
+      ...dipExperiment.config,
+      activation,
+      depth: activation === 'Damped Bend' ? 32 : 12,
+    }),
+    axes: {
+      activation: bend ? [...profiles] : [...centeredProfiles, 'Gaussian Dip'],
+      depth: [12, 32],
+      seed,
+    },
+    score: 'Validation loss',
+    tensor: activation,
+  }
+})
 
 export const bandRnn: Experiment = {
   title: 'Band 0.75 · RNN',

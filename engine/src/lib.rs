@@ -74,7 +74,7 @@ pub extern "C" fn node(
                 rows,
                 cols,
                 row_index,
-                coefficients: [0.; 3],
+                coefficients: [0.; 5],
             },
             batch
         )
@@ -83,8 +83,11 @@ pub extern "C" fn node(
 // Attach the same frozen coefficients used by the plots and GPU to the
 // just-created activation. Lifted graphs copy them into curvature probes.
 #[no_mangle]
-pub extern "C" fn coefficients(a: f64, b: f64, c: f64) {
-    using!(g, g.nodes.last_mut().unwrap().coefficients = [a, b, c]);
+pub extern "C" fn coefficients(a: f64, b: f64, c: f64, mu: f64, d: f64) {
+    using!(
+        g,
+        g.nodes.last_mut().unwrap().coefficients = [a, b, c, mu, d]
+    );
 }
 #[no_mangle]
 pub extern "C" fn ptr(i: usize, kind: u32) -> usize {

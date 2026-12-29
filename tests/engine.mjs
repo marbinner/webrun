@@ -15,7 +15,7 @@ try {
   for (const name of imageNames) registerImages(name, readFileSync('public/' + imagePath(name)))
   const { Machine } = await server.ssrLoadModule('/src/engine.ts')
   const { experiments } = await server.ssrLoadModule('/src/experiments.ts')
-  const { measurement, parseMetric, spacing, spectrum } =
+  const { measurement, parseMetric, spacing, spectrum, spectralMetric } =
     await server.ssrLoadModule('/src/observables.ts')
   const module = new WebAssembly.Module(readFileSync('public/engine.wasm'))
   const make = (config = {}) =>
@@ -93,10 +93,15 @@ try {
   near(linear.view(w1, 1)[0], 0.375)
   // Compare plotted values and derivatives with the compiled graph and check
   // the sign-pair identity without assuming any particular input distribution.
-  const { profile, momentBalance, signalTrace } = await server.ssrLoadModule(
-    '/src/activationProfiles.ts',
-  )
-  for (const activation of ['Moment Balance', 'Centered Huber', 'Centered Dip']) {
+  const { profile, momentBalance, signalTrace, spreadTrace, rationalBend, dampedBend } =
+    await server.ssrLoadModule('/src/activationProfiles.ts')
+  for (const activation of [
+    'Rational Bend',
+    'Damped Bend',
+    'Moment Balance',
+    'Centered Huber',
+    'Centered Dip',
+  ]) {
     for (const depth of [1, 6, 12, 32]) {
       const m = make({ activation, depth, width: 1, precision: 'FP64' })
       m.view(m.graph.params[0]).set([1, 0])
@@ -130,6 +135,45 @@ try {
   for (const q of [0.25, 2, 4])
     near(signalTrace('Moment Balance', 32, q).at(-1).value, 1 + (q - 1) * Math.exp(-0.125))
 
+  // Check moments by integration on an independent grid. The identity
+  // shortcut at q=1 in signalTrace cannot serve as a normalization test.
+  for (const [name, coeffs] of [
+    ['Rational Bend', rationalBend],
+    ['Damped Bend', dampedBend],
+  ]) {
+    for (const depth of [1, 6, 12, 32, 64, 256]) {
+      const f = profile(name, depth)
+      const { a, b, c, mu, d, alpha } = coeffs(depth)
+      let mean = 0,
+        second = 0,
+        g = 0,
+        gg = 0
+      for (let i = -1000; i <= 1000; i++) {
+        const x = i / 100,
+          p = Math.exp(-0.5 * x * x) / (100 * Math.sqrt(2 * Math.PI))
+        const { value, slope } = f(x)
+        mean += p * value
+        second += p * value * value
+        g += p * slope
+        gg += p * slope * slope
+      }
+      near(mean, 0)
+      near(second, 1)
+      near(gg - g * g, alpha)
+      const angle = Math.atan2((c * (1 + d * mu)) / Math.sqrt(d), b)
+      const bottom = Math.tan((angle - Math.PI) / 3) / Math.sqrt(d)
+      assert.ok(f(bottom).slope >= 0.16)
+      for (const x of [-1e200, 1e200]) near(f(x).slope, a)
+    }
+    const a = spreadTrace(name, 32, 1)
+    assert.deepEqual(a, spreadTrace(name, 32, 1))
+    assert.deepEqual(a[0], { median: 1, span: 0 })
+    assert.equal(a.length, 33)
+    assert.ok(a.at(-1).span > 0)
+  }
+  assert.ok(
+    spreadTrace('Damped Bend', 32, 1).at(-1).span < spreadTrace('Moment Balance', 32, 1).at(-1).span,
+  )
   // Numerical coefficients from A depth-scaled Gaussian Dip, p. 1.
   const { gaussianDip, fixedDip } = await server.ssrLoadModule('/src/gaussianDip.ts')
   for (const [depth, alpha, a, c, b] of [
@@ -219,6 +263,33 @@ try {
   const dependent = spectrum(new Float64Array([1, 2, 2, 4]), 2)
   near(dependent[0], 5)
   near(dependent[1], 0)
+  near(spectralMetric('condition_number', analytic, 3), 2.5)
+  near(spectralMetric('stable_rank', analytic, 3), 29 / 25)
+  near(spectralMetric('numerical_rank', dependent, 2), 1)
+  assert.equal(spectralMetric('condition_number', dependent, 2), Infinity)
+  for (const s of [1e-230, 1, 1e230]) {
+    const transposed = spectrum(new Float64Array([3 * s, 0, 4 * s, 0, 0, 2 * s]), 2)
+    near(spectralMetric('condition_number', transposed, 3), 2.5)
+  }
+  const toy = make({ width: 2, depth: 1, precision: 'FP64', optimizer: 'SGD', momentum: 0, decay: 0 })
+  const W = toy.graph.params[0]
+  toy.view(W).fill(0)
+  toy.grad(0)
+  const now = toy.state(0)
+  const after = toy.state(1)
+  const readUpdate = (expr) => measurement(toy, 0, after)(parseMetric(expr, toy.graph))
+  // Deliberately use a prescribed next checkpoint, distinct from a replay.
+  after.buf.set([3, 0, 0, -1])
+  near(readUpdate('condition_number(stored_update(W1))'), 3)
+  near(readUpdate('stable_rank(stored_update(W1))'), 10 / 9)
+  near(readUpdate('numerical_rank(stored_update(W1))'), 2)
+  after.buf.set([1, 2, 2, 4])
+  assert.equal(readUpdate('condition_number(stored_update(W1))'), Infinity)
+  after.buf.fill(0)
+  assert.ok(Number.isNaN(readUpdate('condition_number(stored_update(W1))')))
+  assert.ok(Number.isNaN(readUpdate('stable_rank(stored_update(W1))')))
+  near(readUpdate('numerical_rank(stored_update(W1))'), 0)
+  assert.deepEqual(toy.state(0), now)
   near(spacing(1, 'BF16 + master'), 1 / 128)
   near(spacing(0, 'FP8 E4M3'), 2 ** -9)
   for (const precision of profiles) {
@@ -244,6 +315,9 @@ try {
         near(read('norm(grad(W1))'), Math.sqrt(observed.w.sumsq(2, 1, 1)), 1e-6)
         near(read('norm(grad(W1) - edge(W1, 3, 1))'), 0)
         assert.ok(Number.isFinite(read('max(singular_values(W1))')))
+        const sv = spectrum(observed.view(observed.graph.params[0], 1), 5)
+        near(read('condition_number(grad(W1))'), sv[0] / sv[1])
+        assert.ok(read('stable_rank(grad(W1))') >= 1)
         assert.ok(Number.isFinite(read('fraction(abs(update(W1)) < ulp(W1))')))
         const perSample = Array.from({ length: 7 }, (_, j) => read('at(samplegrad(W1, ' + j + '), 0)'))
         near(read('at(grad(W1),0)'), perSample.reduce((s, x) => s + x) / 7, 1e-5)
