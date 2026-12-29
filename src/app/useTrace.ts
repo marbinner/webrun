@@ -25,11 +25,12 @@ export function useTrace(
   enabled: boolean,
   updates = false,
 ) {
-  const [result, set] = useState<Trace>()
+  const [result, publish] = useState<{ run: Run; metrics: Metric[]; trace: Trace }>()
   const last = r?.rows.at(-1)?.t ?? 0
   useEffect(() => {
-    set(undefined)
+    publish(undefined)
     if (!r || !enabled || !metrics.length || !r.states.length || (!r.done && !r.cancelled)) return
+    const set = (trace: Trace) => publish({ run: r, metrics, trace })
     // Dashboard update traces show the transition ending at the plotted
     // step. Never manufacture an extra update after training has finished.
     const end = updates ? last - 1 : last
@@ -115,5 +116,7 @@ export function useTrace(
     advance()
     return () => w.terminate()
   }, [r, metrics, enabled, stride, last, r?.done, r?.cancelled, updates])
-  return result
+  // Changing the selected formulas can move a metric to a different index.
+  // Never display the previous array under the new labels, even for one frame.
+  return result?.run === r && result?.metrics === metrics ? result.trace : undefined
 }

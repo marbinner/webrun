@@ -17,6 +17,7 @@ Start with the [local setup](../README.md#develop-locally). The browser runs the
 | History and recovery | [run.ts](../src/run.ts), [storage.ts](../src/storage.ts) and [export.ts](../src/export.ts) | Forks, phase boundaries, saved checkpoints and exported measurements |
 | Observable | [observables.ts](../src/observables.ts), [trace.ts](../src/trace.ts) and [metrics.tsx](../src/metrics.tsx) | Formula validation, replay and whether recording changes training |
 | Monitoring panel | [Dashboard.tsx](../src/app/Dashboard.tsx), [plots.tsx](../src/plots.tsx) and [board.tsx](../src/board.tsx) | Stable panel IDs, saved order, spans, collapse, compact and phone layouts |
+| Panel selection | [PanelPicker.tsx](../src/app/PanelPicker.tsx), [runPanels.ts](../src/app/runPanels.ts) and [UpdatePanels.tsx](../src/app/UpdatePanels.tsx) | Saved visibility overrides, per-run defaults, recorded row series and sampled matrix diagnostics |
 
 ## Follow a run
 

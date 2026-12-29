@@ -165,7 +165,13 @@ export function Board({ items, name }: { items: Item[]; name: string }) {
     return { order: value.order, closed: value.closed, sizes }
   })
   const ids = items.map((i) => i.id)
-  const order = Array.from(new Set([...layout.order.filter((i) => ids.includes(i)), ...ids]))
+  const all = Array.from(new Set([...layout.order, ...ids]))
+  const order = all.filter((id) => ids.includes(id))
+  const dashboard = name !== 'metric-grid'
+  const balanced =
+    dashboard &&
+    ids.length <= 6 &&
+    ids.every((id) => !layout.sizes[id] || layout.sizes[id].every((n) => n === 1))
   const closed = layout.closed.filter((i) => ids.includes(i))
   const board = useRef<HTMLDivElement>(null)
   const badge = useRef<HTMLDivElement>(null)
@@ -184,7 +190,13 @@ export function Board({ items, name }: { items: Item[]; name: string }) {
           // A compact column needs 300px, plus the gap between columns.
           const gap = parseFloat(getComputedStyle(root).getPropertyValue('--compact-gap'))
           const count = Math.max(1, Math.floor((contentRect.width + gap) / (300 + gap)))
-          root.style.setProperty('--compact-columns', String(count))
+          // Small selections use the available width and up to two taller
+          // rows. A custom span restores the full grid.
+          const columns = balanced
+            ? Math.min(count, ids.length === 4 ? 2 : Math.min(3, ids.length))
+            : count
+          root.classList.toggle('two-rows', balanced && ids.length <= 2 * columns)
+          root.style.setProperty('--compact-columns', String(columns))
         } else {
           const height = borderBoxSize[0]?.blockSize ?? el.getBoundingClientRect().height
           el.style.gridRowEnd = 'span ' + Math.max(1, Math.ceil(height))
@@ -195,7 +207,7 @@ export function Board({ items, name }: { items: Item[]; name: string }) {
     for (const el of root.querySelectorAll(':scope > .board-tile'))
       observer.observe(el, { box: 'border-box' })
     return () => observer.disconnect()
-  }, [identity])
+  }, [identity, balanced])
   function reveal(index: number) {
     requestAnimationFrame(() =>
       board.current?.querySelectorAll('.board-tile')[index]?.scrollIntoView({ block: 'nearest' }),
@@ -205,7 +217,9 @@ export function Board({ items, name }: { items: Item[]; name: string }) {
     if (source === target || target < 0 || target >= items.length) return
     const next = order.slice()
     next.splice(target, 0, ...next.splice(source, 1))
-    update({ ...layout, order: next, closed })
+    // Retain hidden panel positions when the visible ones are reordered.
+    let index = 0
+    update({ ...layout, order: all.map((id) => (ids.includes(id) ? next[index++] : id)) })
     reveal(target)
   }
   function start(e: PointerEvent<HTMLButtonElement>, title: string, source: number) {
@@ -228,7 +242,7 @@ export function Board({ items, name }: { items: Item[]; name: string }) {
       dest.classList.add('drop-here')
     }
     const mobile = window.innerWidth <= 740
-    const area = name === 'dashboard' ? board.current! : board.current!.parentElement!
+    const area = dashboard ? board.current! : board.current!.parentElement!
     const rect = area.getBoundingClientRect()
     const delta =
       e.clientY > (mobile ? innerHeight - 70 : rect.bottom - 36)
@@ -248,7 +262,7 @@ export function Board({ items, name }: { items: Item[]; name: string }) {
   }
   return (
     <div
-      className={'board ' + name}
+      className={'board ' + (dashboard ? 'dashboard' : name)}
       ref={board}
       onPointerMove={over}
       onPointerUp={end}
@@ -271,14 +285,13 @@ export function Board({ items, name }: { items: Item[]; name: string }) {
                 closed: hidden,
                 size,
                 resize: (next) => {
-                  update({ order, closed, sizes: { ...layout.sizes, [id]: next } })
+                  update({ ...layout, sizes: { ...layout.sizes, [id]: next } })
                   reveal(index)
                 },
                 toggle: () =>
                   update({
                     ...layout,
-                    order,
-                    closed: hidden ? closed.filter((k) => k !== id) : [...closed, id],
+                    closed: hidden ? layout.closed.filter((k) => k !== id) : [...layout.closed, id],
                   }),
                 move: (by) => move(index, index + by),
                 start: (e, title) => start(e, title, index),
@@ -293,7 +306,12 @@ export function Board({ items, name }: { items: Item[]; name: string }) {
         <span>{items.length > 1 && 'Drag a grip to move · '}Use the grid icon to resize</span>
         <div className="spacer" />
         {closed.length > 0 && (
-          <button className="link" onClick={() => update({ ...layout, order, closed: [] })}>
+          <button
+            className="link"
+            onClick={() =>
+              update({ ...layout, closed: layout.closed.filter((id) => !ids.includes(id)) })
+            }
+          >
             Open all
           </button>
         )}

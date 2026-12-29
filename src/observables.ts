@@ -22,6 +22,7 @@ const unary = [
   'norm',
   'rms',
   'mean',
+  'sum',
   'min',
   'max',
   'std',
@@ -29,6 +30,7 @@ const unary = [
   'singular_values',
   'condition_number',
   'stable_rank',
+  'effective_rank',
   'numerical_rank',
 ]
 const binary = ['cosine', 'at', 'samplegrad', 'quantile']
@@ -99,6 +101,8 @@ function reduce(v: Floats, kind: string) {
   }
   const mu = sum / v.length
   switch (kind) {
+    case 'sum':
+      return sum
     case 'max':
       return hi
     case 'min':
@@ -216,6 +220,20 @@ export function spectralMetric(kind: string, values: Floats, longSide: number) {
   if (kind === 'condition_number') {
     const min = values[values.length - 1]
     return min <= tolerance ? Infinity : max / min
+  }
+  if (kind === 'effective_rank') {
+    // Entropy of the normalized singular values. Scale first so their sum
+    // stays finite even for very large matrices.
+    let total = 0,
+      weightedLog = 0
+    for (const s of values) {
+      const w = s / max
+      if (w > 0) {
+        total += w
+        weightedLog += w * Math.log(w)
+      }
+    }
+    return total * Math.exp(-weightedLog / total)
   }
   let sum = 0
   for (const s of values) sum += (s / max) ** 2
@@ -338,7 +356,15 @@ export function measurement(m: Machine, t: number, after?: State) {
         return read(p, key, args.length === 2 ? scalar(visit(args[1])) : 0)
       }
       const a = visit(args[0])
-      if (['singular_values', 'condition_number', 'stable_rank', 'numerical_rank'].includes(key)) {
+      if (
+        [
+          'singular_values',
+          'condition_number',
+          'stable_rank',
+          'effective_rank',
+          'numerical_rank',
+        ].includes(key)
+      ) {
         const src = p ?? nodes.get(args[0].args[0]?.key)
         requireThat(!!src, 'Use a tensor, gradient or update for ' + key + '.')
         const id = 'svd' + JSON.stringify(args[0])
@@ -391,7 +417,7 @@ export function measurement(m: Machine, t: number, after?: State) {
       )
     }
     const result = scalar(visit(tree))
-    if (['condition_number', 'stable_rank'].includes(tree.key)) return result
+    if (['condition_number', 'stable_rank', 'effective_rank'].includes(tree.key)) return result
     return Number.isFinite(result) ? result : undefined
   }
 }

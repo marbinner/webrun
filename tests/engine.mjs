@@ -266,6 +266,8 @@ try {
   near(spectralMetric('condition_number', analytic, 3), 2.5)
   near(spectralMetric('stable_rank', analytic, 3), 29 / 25)
   near(spectralMetric('numerical_rank', dependent, 2), 1)
+  near(spectralMetric('effective_rank', new Float64Array([3, 3, 3, 0]), 4), 3)
+  near(spectralMetric('effective_rank', dependent, 2), 1)
   assert.equal(spectralMetric('condition_number', dependent, 2), Infinity)
   for (const s of [1e-230, 1, 1e230]) {
     const transposed = spectrum(new Float64Array([3 * s, 0, 4 * s, 0, 0, 2 * s]), 2)
@@ -283,13 +285,38 @@ try {
   near(readUpdate('condition_number(stored_update(W1))'), 3)
   near(readUpdate('stable_rank(stored_update(W1))'), 10 / 9)
   near(readUpdate('numerical_rank(stored_update(W1))'), 2)
+  near(readUpdate('effective_rank(stored_update(W1))'), 4 / 3 ** 0.75)
+  near(readUpdate('sum(stored_update(W1))'), 2)
   after.buf.set([1, 2, 2, 4])
   assert.equal(readUpdate('condition_number(stored_update(W1))'), Infinity)
   after.buf.fill(0)
   assert.ok(Number.isNaN(readUpdate('condition_number(stored_update(W1))')))
   assert.ok(Number.isNaN(readUpdate('stable_rank(stored_update(W1))')))
   near(readUpdate('numerical_rank(stored_update(W1))'), 0)
+  assert.ok(Number.isNaN(readUpdate('effective_rank(stored_update(W1))')))
   assert.deepEqual(toy.state(0), now)
+  const { runPanels } = await server.ssrLoadModule('/src/app/runPanels.ts')
+  const rows = [4, 2, 3].map((loss, t) => ({
+    t,
+    loss,
+    grad: 5,
+    layers: [3, 4],
+    val: t === 1 ? undefined : loss + 1,
+  }))
+  const run = { id: 1, c: base, rows }
+  const curves = runPanels(
+    run,
+    { ...run, id: 2, rows: rows.slice(2) },
+    { gap: true, 'best-loss': true, volatility: true, 'layer-share': true },
+  )
+  const ys = (id, i = 0) => curves.find((p) => p.id === id).series[i].ys
+  assert.deepEqual(ys('best-loss'), [4, 2, 2])
+  assert.equal(ys('best-loss', 1)[2], 3)
+  assert.equal(ys('gap')[1], undefined)
+  assert.equal(ys('gap')[2], 1)
+  near(ys('volatility')[2], Math.sqrt(2 / 3))
+  near(ys('layer-share')[0], 64)
+  assert.equal(curves.find((p) => p.id === 'rate').series.length, 0)
   near(spacing(1, 'BF16 + master'), 1 / 128)
   near(spacing(0, 'FP8 E4M3'), 2 ** -9)
   for (const precision of profiles) {

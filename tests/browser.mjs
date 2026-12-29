@@ -37,7 +37,7 @@ try {
   const done = () => p.locator('.runbar .status', { hasText: 'Completed' }).waitFor()
   await done()
   await p.locator('.field canvas').waitFor()
-  assert.equal(await p.locator('.dashboard .board-tile').count(), 13)
+  assert.equal(await p.locator('.dashboard .board-tile').count(), 6)
   const density = p.getByRole('button', { name: 'Compact panels' })
   const checkGrid = (expected) =>
     p.waitForFunction((count) => {
@@ -58,6 +58,21 @@ try {
       )
     }, expected)
   assert.equal(await density.getAttribute('aria-pressed'), 'true')
+  await checkGrid(6)
+  await click('Panels')
+  for (const name of [
+    'Stable rank',
+    'Descent alignment',
+    'Learning rate',
+    'Relative gradient',
+    'Stalled updates',
+    'Lanczos residual',
+    'Parameter norm',
+  ]) {
+    await p.getByRole('checkbox', { name, exact: true }).check()
+  }
+  await click('Apply')
+  assert.equal(await p.locator('.dashboard .board-tile').count(), 13)
   await checkGrid(9)
   await density.click()
   assert.equal(await density.getAttribute('aria-pressed'), 'false')

@@ -8,7 +8,7 @@ import {
   useRef,
   type ReactNode,
 } from 'react'
-import { Maximize2, Minimize2, Info, ChevronDown, Check, SlidersHorizontal } from 'lucide-react'
+import { Maximize2, Minimize2, Info, ChevronDown } from 'lucide-react'
 import { PanelControls, PanelSize, useTile } from './board'
 import { type Config } from './config'
 import { data } from './data'
@@ -650,51 +650,4 @@ export function getSeries(
   const ys: (number | undefined)[] = []
   for (const r of rows) ys[r.t] = typeof key === 'number' ? r.layers[key] : r[key]
   return { name, ys, color, dash }
-}
-export function Options({
-  label,
-  options,
-  value,
-  select,
-}: {
-  label: string
-  options: string[]
-  value: string
-  select: (s: string) => void
-}) {
-  const [open, set] = useState(false)
-  useEffect(() => {
-    if (!open) return
-    const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') set(false)
-    }
-    window.addEventListener('keydown', escape)
-    return () => window.removeEventListener('keydown', escape)
-  }, [open])
-  return (
-    <div className="popover-anchor">
-      <button title={label} className="icon" onClick={() => set(!open)}>
-        <SlidersHorizontal />
-      </button>
-      {open && (
-        <>
-          <div className="shield" onClick={() => set(false)} />
-          <div className="popover">
-            {options.map((x) => (
-              <button
-                key={x}
-                onClick={() => {
-                  select(x)
-                  set(false)
-                }}
-              >
-                {x}
-                {value === x && <Check size="15" />}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
-  )
 }

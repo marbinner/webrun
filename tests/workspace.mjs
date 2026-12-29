@@ -39,18 +39,70 @@ export async function checkWorkspace(browser, url) {
     assert.equal(await matrix.inputValue(), 'W2')
     assert.equal(await condition.count(), 2)
     assert.ok((await condition.allTextContents()).every((v) => Number(v) >= 1 || v === '∞'))
+    const tiles = page.locator('.dashboard .board-tile')
+    const picker = page.getByRole('dialog', { name: 'Choose panels' })
+    const option = (name) => picker.getByRole('checkbox', { name, exact: true })
+    const search = picker.getByLabel('Search panels')
+    const enabled = picker.getByRole('checkbox', { checked: true })
+    assert.equal(await tiles.count(), 6)
+    await click('Panels')
+    assert.equal(await enabled.count(), 6)
+    assert.equal(await picker.getByRole('checkbox').count(), 58)
+    // A reduced selection may be empty while editing, but cannot leave a
+    // blank workspace. Restore defaults and check every chart together.
+    await enabled.evaluateAll((boxes) => boxes.forEach((box) => box.click()))
+    assert.equal(await enabled.count(), 0)
+    assert.ok(await picker.getByRole('button', { name: 'Apply' }).isDisabled())
+    await picker.getByRole('checkbox').evaluateAll((boxes) => boxes.forEach((box) => box.click()))
+    await click('Apply')
+    assert.equal(await tiles.count(), 58)
+    await page.waitForFunction(() => {
+      const readings = document.querySelectorAll('.dashboard .readings')
+      return (
+        readings.length === 57 &&
+        [...readings].every((row) => {
+          const value = row.querySelector('strong')?.textContent
+          return value === '∞' || (value && Number.isFinite(Number(value)))
+        })
+      )
+    })
+    await click('Panels')
+    await click('Restore defaults')
+    await click('Apply')
+    assert.equal(await tiles.count(), 6)
+    await click('Panels')
+    await search.fill('no such panel')
+    assert.equal(await picker.getByRole('checkbox').count(), 0)
+    await click('Clear search')
+    await option('Loss').uncheck()
+    await page.keyboard.press('Escape')
+    await click('Panels')
+    assert.ok(await option('Loss').isChecked())
+    await search.fill('rank')
+    assert.equal(await picker.getByRole('checkbox').count(), 4)
+    for (const name of ['Stable rank', 'Effective rank', 'Numerical rank']) await option(name).check()
+    await search.fill('density')
+    await option('Update density').check()
+    await picker.getByRole('button', { name: /^Selected/ }).click()
+    assert.equal(await enabled.count(), 10)
+    assert.equal(await picker.getByRole('checkbox').count(), 10)
+    await option('Validation accuracy').click()
+    assert.equal(await option('Validation accuracy').count(), 0)
+    await click('Apply')
+    assert.equal(await tiles.count(), 9)
+    assert.equal(await page.locator('[data-panel="accuracy"]').count(), 0)
     await matrix.selectOption('W1')
     assert.equal(await page.getByLabel('Stable rank matrix').inputValue(), 'W1')
-    await page.getByTitle('Rank metric', { exact: true }).click()
-    await click('Numerical rank')
-    await page.getByTitle('Update metric', { exact: true }).click()
-    await click('Update density')
     await page.waitForFunction(
-      () => document.querySelector('[data-panel="rank"] strong')?.textContent === '2.0000',
+      () => document.querySelector('[data-panel="numerical-rank"] strong')?.textContent === '2.0000',
     )
     const density = Number(
-      await page.locator('[data-panel="step-quality"] .readings strong').innerText(),
+      await page.locator('[data-panel="update-density"] .readings strong').innerText(),
     )
+    const effective = Number(
+      await page.locator('[data-panel="effective-rank"] strong').first().innerText(),
+    )
+    assert.ok(effective >= 1 && effective <= 2)
     assert.ok(density > 0 && density <= 1)
     await page.locator('[data-panel="objective"]').scrollIntoViewIfNeeded()
     const key = (k) => page.keyboard.press(k)
@@ -95,6 +147,9 @@ export async function checkWorkspace(browser, url) {
     await page.reload()
     await done()
     await matches(3, 2)
+    assert.equal(await tiles.count(), 9)
+    assert.equal(await page.locator('[data-panel="accuracy"]').count(), 0)
+    await page.getByLabel('Effective rank matrix').waitFor()
     await click('Compact panels')
     await matches(2, 2)
     await page.reload()
@@ -107,6 +162,19 @@ export async function checkWorkspace(browser, url) {
     await click('Compact panels')
     await matches(3, 2)
     await page.setViewportSize({ width: 375, height: 760 })
+    await matches(1, 2)
+    await click('Panels')
+    await picker.getByLabel('Panel category').selectOption('Selected')
+    assert.equal(await enabled.count(), 9)
+    assert.ok(
+      await picker.evaluate(
+        (el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth,
+      ),
+    )
+    await click('Restore defaults')
+    assert.equal(await enabled.count(), 6)
+    await click('Apply')
+    assert.equal(await tiles.count(), 6)
     await matches(1, 2)
     const lossHint = page.locator('[data-panel="objective"] .hint')
     await lossHint.focus()

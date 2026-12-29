@@ -66,4 +66,11 @@
   .compact-panels .metric-grid {
     --caption-space: 49px;
   }
+  .compact-panels .board.two-rows {
+    --unit-height: clamp(
+      185px,
+      calc((100dvh - var(--top) - 2 * var(--bar-height) - 38px) / 2 - var(--gap)),
+      450px
+    );
+  }
 }

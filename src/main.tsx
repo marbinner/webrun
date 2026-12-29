@@ -2,6 +2,7 @@ import { Suspense, lazy, useState, useEffect, useLayoutEffect, useRef, useMemo }
 import {
   StepForward,
   Grid3x3,
+  PanelsTopLeft,
   ChevronDown,
   Check,
   GitFork,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react'
 import { createRoot } from 'react-dom/client'
 import { Advanced } from './advanced'
+import { usePanelSelection } from './app/PanelPicker'
 import { Dashboard } from './app/Dashboard'
 import { Timeline } from './app/Timeline'
 import { Shortcuts, useKeys } from './app/shortcuts'
@@ -96,6 +98,7 @@ function App() {
     dock(value)
     setModal('')
   }
+  const panelSelection = usePanelSelection()
   const [compactPanels, setCompactPanels] = useFlag('webrun-density', 'compact', 'standard', true)
   function toggleDensity() {
     setCompactPanels(!compactPanels)
@@ -519,6 +522,16 @@ function App() {
               </span>
               <span className="spacer" />
               <div className="run-actions">
+                {tab === 'Playground' && (
+                  <button
+                    className="secondary choose-panels"
+                    aria-haspopup="dialog"
+                    title="Choose panels"
+                    onClick={() => openPanel('panels')}
+                  >
+                    <PanelsTopLeft /> Panels
+                  </button>
+                )}
                 {tab !== 'Graph' && (
                   <button
                     className="secondary density"
@@ -595,6 +608,8 @@ function App() {
               />
             ) : (
               <Dashboard
+                selection={panelSelection}
+                closePicker={modal === 'panels' ? () => setModal('') : undefined}
                 graph={g}
                 key={active}
                 run={run}

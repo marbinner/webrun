@@ -7,7 +7,7 @@ inspecting the steps where they differ. Training, validation, curvature
 estimation and visualization all run in your browser. The site serves static
 files, including the fonts, worker and WebAssembly module.
 
-![Webrun showing the two moons decision boundary, loss, gradient norm and Hessian eigenvalue at step 300](docs/playground.png)
+![Six default panels for Two moons, including validation accuracy and the update condition number](docs/playground.png)
 
 ## Experiment presets
 
@@ -232,6 +232,27 @@ the start step and exclude the stop step. This record contains the configuration
 and backend for each interval. The experiment editor and share links use a
 single draft configuration.
 
+Choose **[Panels](docs/panels.png)** in the Playground run bar to customize
+the dashboard. The opening run offers 58 panels and starts with six visible.
+Search by name, browse a category, or use **Selected** to remove panels.
+Choose **Apply** to save on this device or press Escape to discard changes.
+**Restore defaults** resets the selection when you apply it. Your panel order,
+sizes and folds are stored separately.
+
+The default set shows the decision boundary or validation images, loss,
+gradient norm, validation accuracy, Hessian eigenvalue and condition number.
+With curvature recording off, parameter norm takes the eigenvalue's place.
+Activation and stability experiments add their own views. You can hide
+these in **Panels** too. Try grouping panels by the question you want to answer.
+
+- **Validation gap**, **Best validation loss** and **Loss trend** to see
+  when batch loss keeps improving after held-out performance levels off.
+- **Layer imbalance**, **Gradient flow** and **Largest layer share** to see
+  where gradients concentrate. The layer norms include biases and depend on
+  layer size.
+- **Stalled updates**, **Sub-ULP proposals** and **Storage discrepancy** to
+  investigate whether small proposed changes survive storage rounding.
+
 **Compact** is the default for new layouts. At 1280 × 720 the Playground
 fits nine single panels with the standard sidebar. Toggle **Compact** next
 to **Train more** to switch density. Playground and Metrics share this
@@ -248,10 +269,8 @@ fits the available columns and regains its saved width when space returns.
 A single pinned metric fills up to four columns and two rows unless you
 have already saved a size.
 
-Scroll the Playground for validation accuracy, parameter norm, learning rate,
-relative gradient norm, stalled updates and Lanczos residuals. Drag the grip
-on a chart, or focus it and use the arrow keys to reorder. The chevron folds a
-panel and the diagonal arrows enlarge it. **Reset layout** is below the charts.
+Drag the grip on a chart, or focus it and use the arrow keys to reorder.
+The chevron folds a panel and the diagonal arrows enlarge it. **Reset layout** is below the charts.
 Playground and Metrics layouts and pinned formulas persist on this device.
 
 **Train more** adds updates to the selected run from its final checkpoint, even
@@ -274,24 +293,28 @@ Export measurements before clearing browser storage.
 
 ## Inspect weight updates
 
-In Playground, choose a matrix such as **W2** or **R1** on any of the three
-update panels. The selection applies to all three. At step t the panels
+In Playground, use **Panels** to add matrix diagnostics side by side.
+Choose a matrix such as **W2** or **R1** on any of them. The selection
+applies to all matrix diagnostics. At step t the panels
 measure the stored change ΔW from t−1 to t and the raw gradient ∇W evaluated
-at t−1. Step zero has no preceding update. **Compare** overlays the stored
-update diagnostics for the same matrix name in both runs.
+at t−1. Step zero has no preceding update. **Compare** overlays the same matrix
+name in both runs. For charts that pair ΔW and ∇W, comparison plots ΔW
+from each run.
 
 - **Condition number** plots σmax / σmin on a log scale. Near 1 means
   similar scaling in all directions. A triangle at the top marks ∞ for a
   nonzero rank-deficient matrix. This measures each matrix, independently
   of the conditioning of the loss Hessian.
 - **Stable rank** measures how many directions carry substantial energy,
-  using the squared Frobenius norm divided by σmax². Switch to **Numerical
-  rank** to count singular values above σmax times the larger matrix
+  using the squared Frobenius norm divided by σmax². **Effective rank** uses
+  the exponential of the entropy of normalized singular values.
+  **Numerical rank** counts singular values above σmax times the larger matrix
   dimension times FP64 epsilon. The same cutoff detects rank deficiency.
-  The zero matrix has numerical rank zero and both ratios are undefined.
-- **Descent alignment** is the cosine between ΔW and −∇W. Use the controls
-  to switch to **Relative step** (‖ΔW‖ / ‖W‖ before the update), **Update
-  norm** or **Update density** (fraction of entries changed in storage).
+  A zero matrix has numerical rank zero. Its condition number, stable rank
+  and effective rank are undefined.
+- **Descent alignment** is the cosine between ΔW and −∇W. Pair it with
+  **Relative step** (‖ΔW‖ / ‖W‖ before the update), **Update norm** or
+  **Update density** (fraction of entries changed in storage).
 
 An independent worker samples completed or stopped runs, including their first
 and last updates. Sampling is sparser for large matrices. Consecutive saved
@@ -316,6 +339,7 @@ training completes or stops. Choose the sampling interval in Metrics.
 | `condition_number(grad(W1))` | Raw gradient condition number |
 | `condition_number(stored_update(W1))` | Condition number of the next stored update |
 | `stable_rank(update(W1))` | Stable rank of the proposed update |
+| `effective_rank(stored_update(W1))` | Entropy-based rank of the stored update |
 | `numerical_rank(stored_update(W1))` | Numerical rank after storage rounding |
 | `-cosine(grad(W1), stored_update(W1))` | Alignment of the next update with steepest descent |
 | `max(singular_values(W1))` | Largest singular value for a small matrix |

@@ -41,6 +41,7 @@ export function recipes(p: Tensor, c: Config): Metric[] {
       { name: 'Update condition number', expr: `condition_number(stored_update(${x}))` },
       { name: 'Gradient condition number', expr: `condition_number(grad(${x}))` },
       { name: 'Update stable rank', expr: `stable_rank(stored_update(${x}))` },
+      { name: 'Update effective rank', expr: `effective_rank(stored_update(${x}))` },
       { name: 'Update numerical rank', expr: `numerical_rank(stored_update(${x}))` },
       { name: 'Descent alignment', expr: `-cosine(grad(${x}), stored_update(${x}))` },
       { name: 'Relative update', expr: `norm(update(${x})) / norm(${x})` },
@@ -150,13 +151,14 @@ export function MetricEditor({
             gives the spacing of its storage format.
           </p>
           <p>
-            condition_number, numerical_rank and stable_rank accept matrices such as W1, grad(W1) or
-            stored_update(W1). The condition number is σmax / σmin. A triangle marks ∞ for a
-            rank-deficient matrix. Stable rank is the squared Frobenius norm divided by σmax². The zero
-            matrix has rank zero and both ratios are undefined.
+            condition_number, numerical_rank, effective_rank and stable_rank accept matrices such as W1,
+            grad(W1) or stored_update(W1). The condition number is σmax / σmin. A triangle marks ∞ for a
+            rank-deficient matrix. Stable rank is the squared Frobenius norm divided by σmax². Effective
+            rank is the exponential of the entropy of normalized singular values. For a zero matrix only
+            numerical rank is defined.
           </p>
           <p>
-            Combine + − * / &lt; &gt; with abs, mean, min, max, std, norm, rms, quantile, fraction,
+            Combine + − * / &lt; &gt; with abs, sum, mean, min, max, std, norm, rms, quantile, fraction,
             cosine and singular_values. Use distribution(W1) for three percentile curves. End other
             formulas with a scalar. Undefined ratios are skipped.
           </p>
