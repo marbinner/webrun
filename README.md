@@ -13,7 +13,7 @@ files, including the fonts, worker and WebAssembly module.
 
 Choose a **Preset** in the Experiment pane or click its name in the
 [preset library](docs/presets.png) to **start training immediately**.
-The library includes 12 standard setups and 48 guided experiments. Each selection
+The library includes 12 standard setups and 51 guided experiments. Each selection
 starts one run. You can reopen earlier runs in History.
 
 - Open the book beside the picker or **Presets** in the top bar to search
@@ -77,6 +77,28 @@ uses width 48, fan-in normal weights, zero biases, AdamW with zero decay,
 learning rate 0.001 and 200 batches of 64 (25 epochs). This is a Webrun
 experiment using its own Spirals split. All 12 trials use WASM to keep
 arithmetic consistent across depths. Both variants also support WebGPU.
+
+### Compare Moment Balance, Centered Huber and Centered Dip
+
+Start with [Moment Balance](https://marbinner.github.io/webrun/#moment-balance),
+[Centered Huber](https://marbinner.github.io/webrun/#centered-huber) or
+[Centered Dip](https://marbinner.github.io/webrun/#centered-dip). Each trains
+a 12-layer MLP on Spirals. **Shape** compares outputs and derivatives at the
+same input. **Signal** follows mean square and the product of mean squared
+slopes through idealized layers with Gaussian mixing. Change **Initial mean
+square** from 2 to 1 to see where the four curves agree on signal size.
+Preview controls leave the trained model and its measurements unchanged.
+
+![Moment Balance and Centered Huber compared at 12 layers, with the Spirals training run below](docs/moment-balance.png)
+
+**Preview sweep** trains all three activations and Gaussian Dip at 12 and 32
+layers with seeds 7 and 11. These 16 runs use the same training settings as
+the Gaussian Dip preset above. For a custom graph use `moment_balance(h)`,
+`centered_huber(h)` or `centered_dip(h)`. All three also work in recurrent
+layers. The depth rule counts stacked layers, so unrolling an RNN for more
+time steps leaves its coefficients unchanged.
+
+[How the activations work](docs/activations.md) · [Coefficients and preview calculations](src/activationProfiles.ts)
 
 ### Explore Band 0.75
 
@@ -357,7 +379,8 @@ estimates memory before dispatch.
   warm steps for eligible batches and models within a calibration budget.
   CPU sweeps use up to four workers. GPU sweeps batch up to 32 compatible
   dense models with FP32 or any BF16 weight profile, standard losses, SGD
-  or AdamW and tanh, ReLU, sigmoid, Gaussian Dip, Fixed Dip, Band 0.75 or identity activations. Eligible probes
+  or AdamW and tanh, ReLU, sigmoid, Gaussian Dip, Fixed Dip, Band 0.75,
+  Centered Huber, Centered Dip, Moment Balance or identity activations. Eligible probes
   use the GPU. Timing monitors, GELU, validation, image and FP64 probes
   and probes exceeding the GPU workspace budget use WASM. Select a device in Advanced settings
   to test a backend explicitly.

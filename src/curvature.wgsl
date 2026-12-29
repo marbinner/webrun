@@ -6,7 +6,7 @@ struct Command {
   inputs: u32, outputs: u32, x: u32, y: u32,
   param: u32, layer: u32, depth: u32, activation: u32,
   iter: u32, blocks: u32, iters: u32, loss: u32,
-  dipA: f32, dipB: f32, dipC: f32,
+  coefA: f32, coefB: f32, coefC: f32,
 }
 @group(0) @binding(0) var<uniform> c: Command;
 @group(0) @binding(1) var<storage, read_write> state: array<f32>;
@@ -34,11 +34,11 @@ fn activation(z:vec2f, index:u32) -> vec2f {
   if c.activation==1u { return select(vec2f(0.),z,z.x>0.); }
   if c.activation==3u { let y=1./(1.+exp(-z.x)); return vec2f(y,z.y*y*(1.-y)); }
   if c.activation==6u {
-    let dip=c.dipB*exp(-0.5*z.x*z.x);
-    let slope=c.dipA+z.x*dip;
+    let dip=c.coefB*exp(-0.5*z.x*z.x);
+    let slope=c.coefA+z.x*dip;
     // Cache the slope and its directional derivative before the reverse pass.
     adj[index]=vec2f(slope, z.y*dip*(1.-z.x*z.x));
-    return vec2f(c.dipA*z.x+c.dipC-dip, z.y*slope);
+    return vec2f(c.coefA*z.x+c.coefC-dip, z.y*slope);
   }
   if c.activation==7u {
     if abs(z.x)<=0.75 {adj[index]=vec2f(1.,0.); return z;}
@@ -50,11 +50,41 @@ fn activation(z:vec2f, index:u32) -> vec2f {
     adj[index]=vec2f(slope, -48.*r*slope*inv*inv*z.y);
     return vec2f(center+r*inv, z.y*slope);
   }
+  if c.activation==8u {
+    let q=clamp(z.x,-2.5,2.5);
+    let slope=c.coefA+c.coefB*q;
+    adj[index]=vec2f(slope,select(0.,c.coefB*z.y,abs(z.x)<=2.5));
+    return vec2f(c.coefA*z.x+c.coefB*q*(z.x-0.5*q)+c.coefC, z.y*slope);
+  }
+  if c.activation==9u {
+    let x=z.x;
+    let k=c.coefA;
+    let b=c.coefB;
+    let d=c.coefC;
+    let gain=1.-b*b;
+    if abs(x)>1e18 {
+      adj[index]=vec2f(sqrt(gain),0.);
+      return vec2f(x*sqrt(gain)+b*(k/d-1.),z.y*sqrt(gain));
+    }
+    let w=1./(1.+d*x*x);
+    let r=k*x*x*w;
+    let v=b*(r-1.);
+    let h=sqrt(gain+b*b*k*w*(2.-r));
+    let m=2.*b*k*w*w;
+    let oddSlope=(gain-v*m)/h;
+    let slope=oddSlope+x*m;
+    // Derivatives of the factors in f'(x). The even component has v'=x*m.
+    let dm=-4.*d*x*w*m;
+    let dh=-b*b*k*x*w*w*(d*(2.-r)+k*w)/h;
+    let second=m+x*dm-(x*m*m+v*dm+oddSlope*dh)/h;
+    adj[index]=vec2f(slope,z.y*second);
+    return vec2f(x*h+v,z.y*slope);
+  }
   return z;
 }
 fn derivative(index:u32) -> vec2f {
   let y=signal[index];
-  if c.activation==6u || c.activation==7u {return adj[index];}
+  if c.activation>=6u {return adj[index];}
   if c.activation==0u {return vec2f(1.-y.x*y.x,-2.*y.x*y.y);}
   if c.activation==1u {return vec2f(select(0.,1.,y.x>0.),0.);}
   if c.activation==3u {return vec2f(y.x*(1.-y.x),y.y*(1.-2.*y.x));}

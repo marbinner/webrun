@@ -2,7 +2,7 @@ import { canMonitor } from './timing'
 import { imageShape, validationSize } from './images'
 import { type Config, master, checked, registry, limits } from './config'
 import { Op, ops, activationOps, checkpointBlocks, nonlinear } from './abi'
-import { type Dip, gaussianDip, fixedDip } from './gaussianDip'
+import { activationCoefficients, type Coefficients } from './activationProfiles'
 
 const activations = Object.entries(activationOps).map(([name, op]): [string, Op] => [
   op === Op.BAND ? 'band' : name.toLowerCase().replaceAll(' ', '_'),
@@ -35,7 +35,7 @@ export interface Tensor {
   layer: number
   offset: number
   rowIndex?: number
-  dip?: Dip
+  coefficients?: Coefficients
 }
 // The memory estimator must use the same tensor capacity as the WASM allocator.
 export const batchCapacity = (c: Config) => c.size
@@ -240,8 +240,8 @@ export function compile(c: Config) {
     activationDepth = Math.max(1, ...nodes[output].from.map((id) => depths[id]))
   }
   for (const p of nodes) {
-    if (p.op === Op.GAUSSIAN_DIP) p.dip = gaussianDip(activationDepth)
-    if (p.op === Op.FIXED_DIP) p.dip = fixedDip
+    const coeffs = activationCoefficients(p.op, activationDepth)
+    if (coeffs) p.coefficients = coeffs
   }
   const batch = batchCapacity(c),
     scalar = c.precision === 'FP64' ? 8 : 4

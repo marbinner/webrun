@@ -91,6 +91,45 @@ try {
   near(linear.view(r1, 1)[0], 0.5)
   near(linear.view(b1, 1)[0], 1.5)
   near(linear.view(w1, 1)[0], 0.375)
+  // Compare plotted values and derivatives with the compiled graph and check
+  // the sign-pair identity without assuming any particular input distribution.
+  const { profile, momentBalance, signalTrace } = await server.ssrLoadModule(
+    '/src/activationProfiles.ts',
+  )
+  for (const activation of ['Moment Balance', 'Centered Huber', 'Centered Dip']) {
+    for (const depth of [1, 6, 12, 32]) {
+      const m = make({ activation, depth, width: 1, precision: 'FP64' })
+      m.view(m.graph.params[0]).set([1, 0])
+      const fn = profile(activation, depth)
+      const beta = momentBalance(depth).alpha
+      for (const x of [-50, -2.5, -0.25, 0, 0.5, 1, 2.5, 3, 50]) {
+        m.feed([[x, 0, 0]])
+        const { value, slope } = fn(x)
+        near(m.w.run(1, 6, 1), value)
+        near(m.view(m.graph.nodes[0], 1)[0], slope)
+        assert.ok(slope > 0)
+        if (activation === 'Moment Balance')
+          near((value ** 2 + fn(-x).value ** 2) / 2, (1 - beta) * x * x + beta, 1e-9)
+      }
+      near(signalTrace(activation, depth, 1).at(-1).value, 1, 1e-5)
+    }
+    const expr = activation.toLowerCase().replaceAll(' ', '_')
+    const m = make({
+      model: 'Custom',
+      graph: 'h = ' + expr + '(dense(x, 5))\nout = dense(h, 1)',
+      actFormat: 'INT8',
+    })
+    assert.ok(Number.isFinite(m.grad(0)))
+    const [input, act] = m.graph.nodes.slice(5, 7)
+    for (const [i, x] of m.view(input).entries()) {
+      const { value, slope } = profile(activation, 1)(x)
+      near(m.view(act)[i], Math.max(-127, Math.min(127, Math.round(value * 127))) / 127, 1e-6)
+      near(m.view(input, 1)[i], m.view(act, 1)[i] * slope, 1e-6)
+    }
+  }
+  for (const q of [0.25, 2, 4])
+    near(signalTrace('Moment Balance', 32, q).at(-1).value, 1 + (q - 1) * Math.exp(-0.125))
+
   // Numerical coefficients from A depth-scaled Gaussian Dip, p. 1.
   const { gaussianDip, fixedDip } = await server.ssrLoadModule('/src/gaussianDip.ts')
   for (const [depth, alpha, a, c, b] of [
@@ -112,9 +151,9 @@ try {
     const dip = activation === 'Gaussian Dip' ? gaussianDip(12) : fixedDip
     const { a, b, c } = dip
     const m = make({ activation, depth: 12, precision: 'FP64' })
-    const hidden = m.graph.nodes.filter((p) => p.dip)
+    const hidden = m.graph.nodes.filter((p) => p.coefficients)
     assert.equal(hidden.length, 12)
-    assert.ok(hidden.every((p) => p.dip === dip && p.id < m.graph.output))
+    assert.ok(hidden.every((p) => p.coefficients === dip && p.id < m.graph.output))
     m.grad(0)
     for (const p of hidden) {
       const input = m.graph.nodes[p.from[0]]
@@ -132,7 +171,7 @@ try {
   rounded.grad(0)
   const [input, act] = rounded.graph.nodes.slice(5, 7)
   for (const [i, x] of rounded.view(input).entries()) {
-    const { a, b, c } = act.dip
+    const { a, b, c } = act.coefficients
     const e = Math.exp(-0.5 * x * x)
     const q = Math.round((a * x + c - b * e) * 127)
     near(rounded.view(act)[i], Math.min(127, Math.max(-127, q)) / 127, 1e-7)
@@ -149,8 +188,8 @@ try {
       'unused = gaussian_dip(h)',
     ].join('\n'),
   })
-  assert.equal(custom.graph.nodes.find((p) => p.name === 'a').dip, gaussianDip(7))
-  assert.equal(custom.graph.nodes.find((p) => p.name === 'b').dip, fixedDip)
+  assert.equal(custom.graph.nodes.find((p) => p.name === 'a').coefficients, gaussianDip(7))
+  assert.equal(custom.graph.nodes.find((p) => p.name === 'b').coefficients, fixedDip)
   assert.ok(Number.isFinite(custom.grad(0)))
   assert.equal(expand(base, roundingStudy).length, 40)
   for (const e of experiments) {

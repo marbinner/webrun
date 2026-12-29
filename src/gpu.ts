@@ -70,7 +70,7 @@ export class GpuBatch {
       lanes = configs.length
     const { layers: depth, count } = graph
     const b = c.batch
-    const { features, blocks, storage, command, dipWords } = denseLayout(c, graph, lanes, b)
+    const { features, blocks, storage, command, coefficientWords } = denseLayout(c, graph, lanes, b)
     this.blocks = blocks
     this.stateSize = count * lanes * this.blocks
     this.metricSize = lanes * (depth + 1) * 4
@@ -104,7 +104,7 @@ export class GpuBatch {
             storage,
             +(c.optimizer === 'AdamW'),
             c.loss === 'Half-squared' ? 2 : +(c.loss === 'MSE'),
-            ...dipWords,
+            ...coefficientWords,
             this.sampleWidth,
           ],
           offset / 4,

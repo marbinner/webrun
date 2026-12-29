@@ -31,6 +31,9 @@ export const Op = {
   FIXED_DIP: 27,
   BAND: 28,
   ROW: 29,
+  CENTERED_HUBER: 30,
+  CENTERED_DIP: 31,
+  MOMENT_BALANCE: 32,
 } as const
 export type Op = (typeof Op)[keyof typeof Op]
 export const ops: Record<Op, string> = {
@@ -64,6 +67,9 @@ export const ops: Record<Op, string> = {
   [Op.FIXED_DIP]: 'Fixed Dip',
   [Op.BAND]: 'Band 0.75',
   [Op.ROW]: 'Sequence row',
+  [Op.CENTERED_HUBER]: 'Centered Huber',
+  [Op.CENTERED_DIP]: 'Centered Dip',
+  [Op.MOMENT_BALANCE]: 'Moment Balance',
 }
 
 export const activationOps = {
@@ -76,6 +82,9 @@ export const activationOps = {
   'Gaussian Dip': Op.GAUSSIAN_DIP,
   'Fixed Dip': Op.FIXED_DIP,
   'Band 0.75': Op.BAND,
+  'Centered Huber': Op.CENTERED_HUBER,
+  'Centered Dip': Op.CENTERED_DIP,
+  'Moment Balance': Op.MOMENT_BALANCE,
   Identity: Op.ID,
 }
 export const nonlinear = new Set<Op>([...Object.values(activationOps), Op.SOFTMAX])

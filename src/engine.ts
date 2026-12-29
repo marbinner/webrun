@@ -9,7 +9,7 @@ interface Wasm {
   memory: WebAssembly.Memory
   reset(wide: number, act: number, grad: number): void
   node(op: Op, a: number, b: number, rows: number, cols: number, n: number, rowIndex: number): void
-  dip(a: number, b: number, c: number): void
+  coefficients(a: number, b: number, c: number): void
   ptr(i: number, kind: BufferKind): number
   run(n: number, end: number, back: number): number
   precision(mode: number, seed: number): void
@@ -58,10 +58,12 @@ export type View = {
   source: string
 }
 export async function machine(c: Config, start?: State) {
-  module ??= fetch(self.location.origin + import.meta.env.BASE_URL + 'engine.wasm').then(async (r) => {
-    if (!r.ok) throw Error('Missing engine.wasm. Run npm run wasm.')
-    return WebAssembly.compile(await r.arrayBuffer())
-  })
+  module ??= fetch(self.location.origin + import.meta.env.BASE_URL + 'engine.wasm?v=32').then(
+    async (r) => {
+      if (!r.ok) throw Error('Missing engine.wasm. Run npm run wasm.')
+      return WebAssembly.compile(await r.arrayBuffer())
+    },
+  )
   await prepareImages(c)
   const w = (await WebAssembly.instantiate(await module)).exports as unknown as Wasm
   return new Machine(c, w, start)
@@ -100,7 +102,7 @@ export class Machine {
     w.precision(master(c.precision) ? 1 : c.precision === 'BF16 stochastic' ? 2 : 0, c.seed)
     for (const p of this.graph.nodes) {
       w.node(p.op, p.from[0] ?? 0, p.from[1] ?? 0, p.rows, p.cols, batchCapacity(c), p.rowIndex ?? 0)
-      if (p.dip) w.dip(p.dip.a, p.dip.b, p.dip.c)
+      if (p.coefficients) w.coefficients(p.coefficients.a, p.coefficients.b, p.coefficients.c)
     }
     if (start) this.load(start)
     else this.initializeWeights()

@@ -1,4 +1,5 @@
 import { base, checked, withDataset, type Axes, type Config } from './config'
+import { profiles, studiedActivations } from './activationProfiles'
 import type { Score } from './sweep'
 
 export type Experiment = {
@@ -341,6 +342,23 @@ export const dipExperiment: Experiment = {
   tensor: 'Gaussian Dip',
 }
 
+export const profileExperiments: Experiment[] = studiedActivations.map((activation) => ({
+  title: activation + ' · Spirals',
+  topic: 'Signal flow',
+  question:
+    activation === 'Moment Balance'
+      ? 'Can the activation pull the mean square back toward one?'
+      : activation === 'Centered Huber'
+        ? 'What changes when a quadratic center meets straight tails?'
+        : 'What if the Gaussian dip has zero mean at initialization?',
+  watch:
+    'Compare the curve with another activation in Shape. In Signal, vary the starting mean square to see how it changes through idealized layers. The sweep trains all four activations at two depths with matched seeds.',
+  config: setup({ ...dipExperiment.config, activation, depth: 12 }),
+  axes: { activation: [...profiles], depth: [12, 32], seed },
+  score: 'Validation loss',
+  tensor: activation,
+}))
+
 export const bandRnn: Experiment = {
   title: 'Band 0.75 · RNN',
   topic: 'Signal flow',
@@ -540,6 +558,7 @@ export const experiments: Experiment[] = [
     tensor: 'W1',
   },
   dipExperiment,
+  ...profileExperiments,
   bandRnn,
   bandMlp,
   ...imagePresets,

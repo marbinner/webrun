@@ -12,10 +12,13 @@ export async function checkStudies(server, make, experiments) {
   assert.equal(compile({ ...native, width: 128, depth: 3 }).count, 427658)
   assert.equal(compile({ ...native, model: 'Custom' }).nodes[0].cols, 3072)
   assert.equal(withDataset(native, 'Moons').graph, base.graph)
-  for (const [model, loss, dataset] of [
+  for (const [model, loss, dataset, activation = 'GELU'] of [
     ['MLP', 'Half-squared', 'CIFAR-10'],
     ['CNN', 'Cross-entropy', 'MNIST'],
-    ['RNN', 'Cross-entropy', 'MNIST'],
+    ['RNN', 'Cross-entropy', 'MNIST', 'Band 0.75'],
+    ['RNN', 'Cross-entropy', 'MNIST', 'Moment Balance'],
+    ['MLP', 'Cross-entropy', 'MNIST', 'Centered Huber'],
+    ['MLP', 'Cross-entropy', 'MNIST', 'Centered Dip'],
     ['Transformer', 'MSE', 'Fashion-MNIST'],
   ]) {
     const m = make({
@@ -23,7 +26,7 @@ export async function checkStudies(server, make, experiments) {
       resolution: 'Quarter',
       size: 32,
       batch: 32,
-      activation: model === 'RNN' ? 'Band 0.75' : 'GELU',
+      activation,
       precision: 'FP64',
       depth: model === 'RNN' ? 2 : 1,
       model,

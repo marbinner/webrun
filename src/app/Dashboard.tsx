@@ -6,8 +6,16 @@ import { useState, useMemo } from 'react'
 import { Board } from '../board'
 import { lrAt } from '../config'
 import { type Surface } from '../engine'
-import { presetFor, dipExperiment, bandRnn, bandMlp, type Experiment } from '../experiments'
+import {
+  presetFor,
+  dipExperiment,
+  profileExperiments,
+  bandRnn,
+  bandMlp,
+  type Experiment,
+} from '../experiments'
 import { useDipPanels } from './GaussianDip'
+import { useProfilePanels } from './ActivationProfiles'
 import { useBandPanels } from './Band'
 import { fmt } from '../format'
 import { Plot, Boundary, getSeries, amber, mint, purple, palette, Pick, Options } from '../plots'
@@ -48,6 +56,10 @@ export function Dashboard({
   const bandPanels = useBandPanels(
     c,
     preset === bandRnn || preset === bandMlp ? () => previewSweep(preset) : undefined,
+  )
+  const profilePanels = useProfilePanels(
+    c,
+    preset && profileExperiments.includes(preset) ? () => previewSweep(preset) : undefined,
   )
   const props = {
     steps: Math.max(1, r.cancelled ? last(r) : c.steps, other?.c.steps ?? 0),
@@ -136,8 +148,15 @@ export function Dashboard({
         <StudyDialog r={r} t={t} analysis={study} close={() => show(false)} select={select} />
       )}
       <Board
-        name={bandPanels.length ? 'band-dashboard' : 'dashboard'}
+        name={
+          profilePanels.length
+            ? 'profiles-dashboard'
+            : bandPanels.length
+              ? 'band-dashboard'
+              : 'dashboard'
+        }
         items={[
+          ...profilePanels,
           ...dipPanels,
           ...bandPanels,
           {

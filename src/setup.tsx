@@ -53,6 +53,9 @@ function expression(g: Graph, p: Tensor) {
     [Op.SQUARE]: tex`(${a})^2`,
     [Op.GAUSSIAN_DIP]: tex`\phi_L(${a})`,
     [Op.FIXED_DIP]: tex`\phi_{\mathrm{fixed}}(${a})`,
+    [Op.CENTERED_DIP]: tex`\phi_{\mathrm{center}}(${a})`,
+    [Op.CENTERED_HUBER]: tex`H_L(${a})`,
+    [Op.MOMENT_BALANCE]: tex`M_L(${a})`,
     [Op.BAND]: tex`B_{0.75}(${a})`,
     [Op.ROW]: tex`\operatorname{row}_{${(p.rowIndex ?? 0) + 1}}(${a})`,
     [Op.GELU]: tex`\operatorname{GELU}_{\tanh}(${a})`,
@@ -106,18 +109,19 @@ function Model({ c, g }: { c: Config; g: Graph }) {
   const depth = c.model === 'Linear' ? 0 : c.depth
   const residual = c.model === 'Residual' && depth > 1
   const activation = c.model === 'Deep linear' ? 'Identity' : c.activation
-  const op =
-    activation === 'Band 0.75'
-      ? tex`B_{0.75}`
-      : activation === 'Gaussian Dip'
-        ? tex`\phi_L`
-        : activation === 'Fixed Dip'
-          ? tex`\phi_{\mathrm{fixed}}`
-          : activation === 'Identity'
-            ? ''
-            : activation === 'Tanh'
-              ? tex`\tanh`
-              : tex`\operatorname{${activation}}`
+  const symbols: Record<string, string> = {
+    'Band 0.75': tex`B_{0.75}`,
+    'Gaussian Dip': tex`\phi_L`,
+    'Fixed Dip': tex`\phi_{\mathrm{fixed}}`,
+    'Centered Dip': tex`\phi_{\mathrm{center}}`,
+    'Centered Huber': tex`H_L`,
+    'Moment Balance': tex`M_L`,
+    Identity: '',
+    Tanh: tex`\tanh`,
+  }
+  const op = symbols[activation] ?? tex`\operatorname{${activation}}`
+  const huber = g.nodes.find((p) => p.op === Op.CENTERED_HUBER)?.coefficients
+  const balance = g.nodes.find((p) => p.op === Op.MOMENT_BALANCE)?.coefficients
   return (
     <section>
       <h3>
@@ -171,21 +175,55 @@ function Model({ c, g }: { c: Config; g: Graph }) {
           <Eq>{tex`B_{0.75}(x)=c+\frac{r}{\sqrt{1+16r^2}},\quad B'_{0.75}(x)=(1+16r^2)^{-3/2}`}</Eq>
         </>
       )}
-      {[Op.GAUSSIAN_DIP, Op.FIXED_DIP].map((op) => {
-        const dip = g.nodes.find((p) => p.op === op)?.dip
+      {[Op.GAUSSIAN_DIP, Op.FIXED_DIP, Op.CENTERED_DIP].map((op) => {
+        const dip = g.nodes.find((p) => p.op === op)?.coefficients
         if (!dip) return null
-        const sub = op === Op.GAUSSIAN_DIP ? 'L' : tex`\mathrm{fixed}`
+        const symbol = symbols[ops[op]]
         return (
           <div key={op}>
             <p>
               {ops[op]} · α = {dip.alpha.toFixed(6)} · shared across layers, held constant during
               training
             </p>
-            <Eq>{tex`\phi_{${sub}}(x)=${dip.a.toFixed(7)}x+${dip.c.toFixed(7)}-${dip.b.toFixed(7)}e^{-x^2/2}`}</Eq>
-            <Eq>{tex`\phi'_{${sub}}(x)=${dip.a.toFixed(7)}+${dip.b.toFixed(7)}x\,e^{-x^2/2}`}</Eq>
+            <Eq>{tex`${symbol}(x)=${dip.a.toFixed(7)}x+${dip.c.toFixed(7)}-${dip.b.toFixed(7)}e^{-x^2/2}`}</Eq>
+            <Eq>{tex`${symbol}'(x)=${dip.a.toFixed(7)}+${dip.b.toFixed(7)}x\,e^{-x^2/2}`}</Eq>
+            {op === Op.CENTERED_DIP && (
+              <p>
+                The offset gives zero mean under a standard normal input. Its slope variance matches
+                Centered Huber at the same depth.
+              </p>
+            )}
           </div>
         )
       })}
+      {huber && (
+        <>
+          <p>
+            Centered Huber · quadratic in the center, linear outside ±2.5. At either join, curvature
+            probes use the inner second derivative.
+          </p>
+          <Eq>{tex`q=\operatorname{clip}(x,-2.5,2.5),\quad H_L(x)=a x + b q(x-q/2)+c`}</Eq>
+          <Eq>{tex`a=${huber.a.toFixed(7)},\quad b=${huber.b.toFixed(7)},\quad c=${huber.c.toFixed(7)}`}</Eq>
+          <Eq>{tex`H'_L(x)=a+b q,\quad \alpha=\min(0.1,0.5/L)`}</Eq>
+        </>
+      )}
+      {balance && (
+        <>
+          <p>
+            Moment Balance · for symmetric inputs, each application moves the mean square{' '}
+            {Number((100 * balance.alpha).toPrecision(4))}% of the way to 1. Learned weights and biases
+            can change this behavior.
+          </p>
+          <Eq>{tex`\beta=\min(0.02,1-e^{-1/(8L)})\approx${balance.alpha.toFixed(7)},\quad k\approx${balance.a.toFixed(7)}`}</Eq>
+          <Eq>{tex`w=(1+2\beta x^2)^{-1},\quad r=kx^2w,\quad v=\sqrt{\beta}(r-1)`}</Eq>
+          <Eq>{tex`h=\sqrt{1-\beta+\beta k w(2-r)},\qquad M_L(x)=xh+v`}</Eq>
+          <Eq>{tex`\tfrac12\left(M_L(x)^2+M_L(-x)^2\right)=(1-\beta)x^2+\beta`}</Eq>
+          <p>
+            The constant k makes the output mean zero for standard normal inputs. Depth counts hidden
+            layers, including for an RNN that shares its weights over time.
+          </p>
+        </>
+      )}
       <details onToggle={(e) => expand(e.currentTarget.open)}>
         <summary>All {g.nodes.length} tensor equations and shapes</summary>
         <p>

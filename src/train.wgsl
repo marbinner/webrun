@@ -5,7 +5,7 @@ struct Command {
   inputs: u32, outputs: u32, x: u32, y: u32,
   param: u32, layer: u32, depth: u32, activation: u32,
   slot: u32, bf16: u32, adam: u32, loss: u32,
-  dipA: f32, dipB: f32, dipC: f32, sampleWidth: u32,
+  coefA: f32, coefB: f32, coefC: f32, sampleWidth: u32,
   boundaries: array<vec4u, 9>,
 }
 
@@ -49,9 +49,9 @@ fn activation(x: f32, index: u32) -> f32 {
     case 3u: { return sigmoid(x); }
     case 6u: {
       // Save the slope in the unused adjoint slot until backprop reaches it.
-      let dip = c.dipB * exp(-0.5 * x * x);
-      delta[index] = c.dipA + x * dip;
-      return c.dipA * x + c.dipC - dip;
+      let dip = c.coefB * exp(-0.5 * x * x);
+      delta[index] = c.coefA + x * dip;
+      return c.coefA * x + c.coefC - dip;
     }
     case 7u: {
       if abs(x) <= 0.75 { delta[index] = 1.; return x; }
@@ -64,6 +64,27 @@ fn activation(x: f32, index: u32) -> f32 {
       delta[index] = inv * inv * inv;
       return center + r * inv;
     }
+    case 8u: {
+      let q = clamp(x, -2.5, 2.5);
+      delta[index] = c.coefA + c.coefB * q;
+      return c.coefA * x + c.coefB * q * (x - 0.5 * q) + c.coefC;
+    }
+    case 9u: {
+      let k = c.coefA;
+      let b = c.coefB;
+      let gain = 1. - b*b;
+      if abs(x) > 1e18 {
+        delta[index] = sqrt(gain);
+        return x*sqrt(gain) + b*(k/c.coefC - 1.);
+      }
+      let w = 1./(1. + c.coefC*x*x);
+      let r = k*x*x*w;
+      let v = b*(r - 1.);
+      let h = sqrt(gain + b*b*k*w*(2.-r));
+      let m = 2.*b*k*w*w;
+      delta[index] = (gain-v*m)/h + x*m;
+      return x*h + v;
+    }
     default: { return x; }
   }
 }
@@ -74,7 +95,7 @@ fn derivative(index: u32) -> f32 {
     case 0u: { return 1. - y * y; }
     case 1u: { return select(0., 1., y > 0.); }
     case 3u: { return y * (1. - y); }
-    case 6u, 7u: { return delta[index]; }
+    case 6u, 7u, 8u, 9u: { return delta[index]; }
     default: { return 1.; }
   }
 }

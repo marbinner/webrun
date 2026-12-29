@@ -210,12 +210,15 @@
 .activation-preview .link {
   color: var(--accent);
 }
+.profile-preview label b,
 .band-preview label b {
   width: 5ch;
 }
+.profile-preview .choice,
 .band-preview .choice {
   gap: 3px;
 }
+.profile-preview .choice button,
 .band-preview .choice button {
   flex: 1;
   height: 24px;

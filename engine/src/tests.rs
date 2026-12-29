@@ -21,7 +21,7 @@ fn check(ops: &[(u32, usize, usize, usize, usize)]) {
                 rows,
                 cols,
                 row_index: 0,
-                dip: [0.9240918, 0.8711603, 0.3204503],
+                coefficients: [0.9240918, 0.8711603, 0.3204503],
             },
             n,
         );
@@ -130,7 +130,7 @@ fn per_edge_contributions_sum_to_shared_adjoint() {
                 rows: 1,
                 cols: 1,
                 row_index: 0,
-                dip: [0.; 3],
+                coefficients: [0.; 3],
             },
             3,
         );
@@ -160,7 +160,7 @@ fn stored_weight_stalls_but_momentum_accumulates() {
             rows: 1,
             cols: 2,
             row_index: 0,
-            dip: [0.; 3],
+            coefficients: [0.; 3],
         },
         1,
     );
@@ -204,7 +204,7 @@ fn master_accumulates_sub_ulp_updates() {
             rows: 1,
             cols: 1,
             row_index: 0,
-            dip: [0.; 3],
+            coefficients: [0.; 3],
         },
         1,
     );

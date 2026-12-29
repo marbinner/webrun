@@ -34,6 +34,14 @@ The browser suite compares both dip variants across WASM and WebGPU with
 12 and 32 hidden layers. FP32 rounding can accumulate across updates,
 especially in deep networks. Use the same backend for matched comparisons.
 
+The [activation checks](../tests/engine.mjs) compare Moment Balance,
+Centered Huber and Centered Dip outputs and derivatives with WASM at four
+depths, exercise custom graphs with INT8 activation storage and verify the
+Moment Balance sign identity and predicted mean squares. The
+[browser checks](../tests/browser.mjs) compare WebGPU training and curvature
+with WASM for both scalar and tiled kernels. The [workspace tests](../tests/workspace.mjs)
+load the three showcases and exercise their paired plots and sweep previews.
+
 The [Band checks](../tests/engine.mjs) compare the scalar formula with 100
 repeated WASM steps, including both joins, and check the tanh example in
 *A linear interval for recurrent memory*. They test orthogonal initialization,

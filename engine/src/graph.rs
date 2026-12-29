@@ -31,6 +31,9 @@ pub const GAUSSIAN_DIP: u32 = 26;
 pub const FIXED_DIP: u32 = 27;
 pub const BAND: u32 = 28;
 pub const ROW: u32 = 29;
+pub const CENTERED_HUBER: u32 = 30;
+pub const CENTERED_DIP: u32 = 31;
+pub const MOMENT_BALANCE: u32 = 32;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Node {
@@ -40,13 +43,21 @@ pub struct Node {
     pub rows: usize,
     pub cols: usize,
     pub row_index: usize,
-    pub dip: [f64; 3],
+    pub coefficients: [f64; 3],
 }
 impl Node {
     fn rounds_activation(&self) -> bool {
         matches!(
             self.op,
-            TANH..=SIN | NORM | GELU | GAUSSIAN_DIP | FIXED_DIP | BAND
+            TANH..=SIN
+                | NORM
+                | GELU
+                | GAUSSIAN_DIP
+                | FIXED_DIP
+                | BAND
+                | CENTERED_HUBER
+                | CENTERED_DIP
+                | MOMENT_BALANCE
         )
     }
     pub fn len(&self, n: usize) -> usize {
@@ -330,6 +341,36 @@ fn band<T: Real>(x: T) -> (T, T) {
     (center + tail, inv * inv * inv)
 }
 
+// At a Huber join the first derivative is continuous. For the curvature
+// probe use the one-sided second derivative from inside the quadratic.
+fn centered_huber<T: Real>(x: T, [a, b, c]: [T; 3]) -> (T, T) {
+    let q = if x.val().abs() <= 2.5 {
+        x
+    } else {
+        T::n(2.5 * x.val().signum())
+    };
+    (a * x + b * q * (x - T::n(0.5) * q) + c, a + b * q)
+}
+
+// v is the even component, x*h the odd one. Differentiating
+// (x*h)^2 + v^2 = (1-b^2)*x^2 + b^2 avoids division by x at zero.
+fn moment_balance<T: Real>(x: T, [k, b, d]: [T; 3]) -> (T, T) {
+    let one = T::n(1.);
+    let two = T::n(2.);
+    let gain = one - b * b;
+    let (w, r) = if x.val().abs() > 1e18 {
+        let s = one / x;
+        (s * s / (d + s * s), k / (d + s * s))
+    } else {
+        let w = one / (one + d * x * x);
+        (w, k * x * x * w)
+    };
+    let v = b * (r - one);
+    let h = (gain + b * b * k * w * (two - r)).sqrt();
+    let m = two * b * k * w * w;
+    (x * h + v, (gain - v * m) / h + x * m)
+}
+
 fn forward<T: Real>(node: Node, n: usize, a: &[T], b: &[T], out: &mut [T]) {
     let c = node.cols;
     let r = node.rows;
@@ -468,8 +509,8 @@ fn forward<T: Real>(node: Node, n: usize, a: &[T], b: &[T], out: &mut [T]) {
                 }
             }
         }
-        GAUSSIAN_DIP | FIXED_DIP => {
-            let [linear, amplitude, offset] = node.dip.map(T::n);
+        GAUSSIAN_DIP | FIXED_DIP | CENTERED_DIP => {
+            let [linear, amplitude, offset] = node.coefficients.map(T::n);
             for (&x, y) in a.iter().zip(out) {
                 *y = linear * x + offset - amplitude * (T::n(-0.5) * x * x).exp();
             }
@@ -489,6 +530,8 @@ fn forward<T: Real>(node: Node, n: usize, a: &[T], b: &[T], out: &mut [T]) {
                     }
                     SIGMOID => x.sigmoid(),
                     SILU => x * x.sigmoid(),
+                    CENTERED_HUBER => centered_huber(x, node.coefficients.map(T::n)).0,
+                    MOMENT_BALANCE => moment_balance(x, node.coefficients.map(T::n)).0,
                     BAND => band(x).0,
                     GELU => T::n(0.5) * x * (T::n(1.) + gelu_tanh(x)),
                     SIN => x.sin(),
@@ -686,9 +729,9 @@ fn pullback<T: Real>(
                 }
             }
         }
-        GAUSSIAN_DIP | FIXED_DIP => {
+        GAUSSIAN_DIP | FIXED_DIP | CENTERED_DIP => {
             // Differentiate from the preactivation even when the output was rounded.
-            let [linear, amplitude, _] = node.dip.map(T::n);
+            let [linear, amplitude, _] = node.coefficients.map(T::n);
             for ((u, &x), &g) in dst.iter_mut().zip(a).zip(d) {
                 *u += (linear + x * (amplitude * (T::n(-0.5) * x * x).exp())) * g;
             }
@@ -757,6 +800,8 @@ fn pullback<T: Real>(
                         let y = x.sigmoid();
                         y + x * y * (one - y)
                     }
+                    CENTERED_HUBER => centered_huber(x, node.coefficients.map(T::n)).1,
+                    MOMENT_BALANCE => moment_balance(x, node.coefficients.map(T::n)).1,
                     BAND => band(x).1,
                     GELU => {
                         let h = gelu_tanh(x);

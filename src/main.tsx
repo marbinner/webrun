@@ -26,7 +26,14 @@ import { type Config, base, checked, limits } from './config'
 import { ContinueTraining } from './continue'
 import { Controls, Fork } from './controls'
 import { type State } from './engine'
-import { type Experiment, dipExperiment, bandMlp, bandRnn, presetFor } from './experiments'
+import {
+  type Experiment,
+  dipExperiment,
+  profileExperiments,
+  bandMlp,
+  bandRnn,
+  presetFor,
+} from './experiments'
 import { compact, elapsed } from './format'
 import { compile, validate } from './graph'
 import { Inspector } from './inspector'
@@ -56,6 +63,10 @@ const Dock = lazy(async () => ({ default: (await import('./setup')).Dock }))
 
 const showcases = new Map([
   ['gaussian-dip', dipExperiment],
+  ...profileExperiments.map((e): [string, Experiment] => [
+    e.config.activation.toLowerCase().replaceAll(' ', '-'),
+    e,
+  ]),
   ['band-rnn', bandRnn],
   ['band-mlp', bandMlp],
 ])

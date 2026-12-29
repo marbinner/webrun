@@ -103,7 +103,7 @@ async function execute(list: Task[], sweep: boolean, start?: State) {
       const possible = compatible(c) && max > 0
       if (c.backend === 'WebGPU' && !possible)
         throw Error(
-          'WebGPU supports dense FP32/BF16 models with SGD or AdamW, standard loss and Tanh, ReLU, Sigmoid, Gaussian Dip, Fixed Dip, Band 0.75 or Identity. Choose Auto for WASM fallback.',
+          'WebGPU supports dense FP32/BF16 models with SGD or AdamW, standard loss and Tanh, ReLU, Sigmoid, Gaussian Dip, Fixed Dip, Band 0.75, Centered Dip, Centered Huber, Moment Balance or Identity. Choose Auto for WASM fallback.',
         )
       let desired =
         possible &&

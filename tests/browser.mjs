@@ -546,6 +546,9 @@ try {
           configs.push({ ...tiny, seed, loss, activation, width: 19, batch: 17, depth: 3, lr: 0.004 })
     for (const width of [8, 35])
       configs.push({ ...tiny, activation: 'Band 0.75', width, depth: 3, lr: 0.004 })
+    for (const activation of ['Centered Huber', 'Centered Dip', 'Moment Balance'])
+      for (const width of [8, 35])
+        configs.push({ ...tiny, activation, init: 'Normal', width, depth: 5, lr: 0.001 })
     // Both dip variants, tiled and scalar. Use fan-in normal weights and
     // the two learning rates from the depth study.
     for (const activation of ['Gaussian Dip', 'Fixed Dip']) {

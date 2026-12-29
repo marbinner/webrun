@@ -28,7 +28,7 @@ export async function createProbe(ctx: GPUContext, cs: Config[], g: Graph, state
     depth = g.layers,
     count = g.count
   const iters = Math.min(c.iters, count)
-  const { features, blocks, command, dipWords } = denseLayout(c, g, lanes, n)
+  const { features, blocks, command, coefficientWords } = denseLayout(c, g, lanes, n)
   const stride = Math.max(256, dev.limits.minUniformBufferOffsetAlignment)
   if (!compiled.has(dev)) compiled.set(dev, pipelines(ctx))
   const pipes = await compiled.get(dev)!
@@ -46,7 +46,10 @@ export async function createProbe(ctx: GPUContext, cs: Config[], g: Graph, state
     const offset = (i: number) => (iter * depth + i) * stride
     for (let i = 0; i < depth; i++) {
       const w = g.params[2 * i]
-      commands.set([...command(i), iter, blocks, iters, +(c.loss === 'MSE'), ...dipWords], offset(i) / 4)
+      commands.set(
+        [...command(i), iter, blocks, iters, +(c.loss === 'MSE'), ...coefficientWords],
+        offset(i) / 4,
+      )
       plan.push([0, ceil(w.cols), ceil(n), offset(i)])
     }
     for (let i = depth - 1; i >= 0; i--) {
